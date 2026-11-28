@@ -1,0 +1,7 @@
+# Local downloads and logs
+*.exe
+*.log
+
+# Windows
+Thumbs.db
+desktop.ini

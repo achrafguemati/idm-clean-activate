@@ -7,17 +7,17 @@ A single Windows batch file that updates **Internet Download Manager** to the la
 Most "IDM crack" packages are malware. This project never runs them. It uses only:
 
 - the official installer from Tonec Inc.
-- the open-source [IDM Activation Script](https://github.com/qilaidev/IDM-Activation-Script-Chinese)
+- its own small, self-contained PowerShell routine that freezes IDM's trial state
 
-No bundled executables, no binary patching, no Defender exclusions.
+No bundled executables, no binary patching, no Defender exclusions, no third-party activation script.
 
 ## Features
 
 - Downloads the official installer from `internetdownloadmanager.com`
 - Verifies the **Tonec Inc.** Authenticode signature before running it
 - Installs or updates IDM silently
-- Downloads the activation script from a pinned commit and verifies its SHA256
-- Applies **freeze-trial** mode, which keeps IDM usable without a fake serial
+- Applies **freeze-trial** using code embedded in the batch — nothing is downloaded
+- Backs up the affected registry values before changing them
 - Restarts IDM
 
 ## Requirements
@@ -37,8 +37,7 @@ IDM_Clean_Activate.cmd
 | Option | Description |
 | --- | --- |
 | *(none)* | Update IDM, freeze the 30-day trial, restart IDM |
-| `/act` | Update IDM, apply a generated serial, restart IDM |
-| `/reset` | Reset activation/trial, restart IDM |
+| `/reset` | Unlock the trial state, restart IDM |
 | `/noupdate` | Skip the IDM update |
 | `/yes` | Auto-confirm quarantine of known-malware files |
 | `/help` | Show help |
@@ -48,21 +47,20 @@ IDM_Clean_Activate.cmd
 1. Finds the latest official installer on the IDM download page.
 2. Downloads it and checks the signature is valid and signed by Tonec Inc.
 3. Installs it with the official `/skipdlgs` switch.
-4. Downloads the activation script, verifies its SHA256, converts LF to CRLF, and runs it with `/frz /silent`.
+4. Writes an embedded PowerShell script and runs it to back up registry keys, remove IDM's trial timestamp values, find and lock the IDM CLSID keys, and set `AdvIntDriverEnabled2=1`.
 5. Restarts IDM.
 
-Freeze-trial is the recommended mode. `/act` writes a generated registration, but IDM's online check may flag that serial as fake on some versions.
+The activation code lives inside the `.cmd` file as base64, so the batch is genuinely one file and needs no external script. The readable source is also provided as `freeze.ps1` in this repository.
 
 ## Notes
 
 - In freeze mode IDM still identifies itself as a trial copy. That is expected.
-- Antivirus may flag the open-source activation script because it edits registry ACLs. This project does **not** disable Defender or add exclusions.
-- Logs are written to `%LOCALAPPDATA%\IDM_Clean\`.
+- The script edits registry ACLs, so antivirus may flag it. This project does **not** disable Defender or add exclusions.
+- Logs and registry backups are written to `%LOCALAPPDATA%\IDM_Clean\`.
 - Tested with IDM **6.43.19.2** on Windows 10/11.
 
 ## Credits
 
-- [qilaidev/IDM-Activation-Script-Chinese](https://github.com/qilaidev/IDM-Activation-Script-Chinese) — open-source activation script (GPL-3.0).
 - [Tonec Inc.](https://www.internetdownloadmanager.com/) — official IDM installer.
 
 ## Disclaimer

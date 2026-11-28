@@ -9,26 +9,21 @@ title IDM Clean Update + Activation
 ::    1. Downloads the official IDM installer from Tonec Inc.
 ::    2. Verifies its Authenticode signature before running it.
 ::    3. Installs/updates IDM silently with /skipdlgs.
-::    4. Applies the open-source IDM Activation Script (qilaidev fork, GPL-3.0)
-::       in freeze-trial mode, which keeps IDM usable without a serial.
+::    4. Applies a self-contained trial-freeze script. No third-party script,
+::       no download, no fake serial, no binary patching.
 ::    5. Restarts IDM.
 ::
 ::  What this does NOT do:
 ::    - It does not run IDM_6.4x_Crack_v19.7.exe or v20.6.exe.
 ::    - It does not disable Windows Defender or any antivirus.
 ::    - It does not patch IDMan.exe or install a packed binary.
-::
-::  Source of the activation script (pinned commit):
-::    https://github.com/qilaidev/IDM-Activation-Script-Chinese
-::    commit 7918325a8875e4c5f7bdaae194d0a1acb8857e65
-::    SHA256 AC05E42A41D186930DD9676F1B3502C29D1C6EA8003E17229632ED3185DC85AB
+::    - It does not depend on any external activation script.
 ::
 ::  Usage:
 ::    IDM_Clean_Activate.cmd            Update + freeze trial + restart
-::    IDM_Clean_Activate.cmd /act       Update + generated activation + restart
-::    IDM_Clean_Activate.cmd /reset     Reset activation/trial + restart
+::    IDM_Clean_Activate.cmd /reset     Unlock trial state + restart
 ::    IDM_Clean_Activate.cmd /noupdate  Skip the IDM update
-::    IDM_Clean_Activate.cmd /yes       Auto-confirm quarantine of known-malware files
+::    IDM_Clean_Activate.cmd /yes       Auto-confirm quarantine of old files
 ::    IDM_Clean_Activate.cmd /help      Show help
 :: ============================================================================
 
@@ -38,7 +33,6 @@ set "ASSUME_YES=0"
 set "SHOW_HELP=0"
 
 if not "%~1"=="" for %%A in (%*) do (
-  if /i "%%A"=="/act" set "MODE=act"
   if /i "%%A"=="/reset" set "MODE=reset"
   if /i "%%A"=="/noupdate" set "DO_UPDATE=0"
   if /i "%%A"=="/yes" set "ASSUME_YES=1"
@@ -72,9 +66,7 @@ set "IDM_DIR=%ProgramFiles(x86)%\Internet Download Manager"
 if not exist "%IDM_DIR%\IDMan.exe" set "IDM_DIR=%ProgramFiles%\Internet Download Manager"
 set "IDM_EXE=%IDM_DIR%\IDMan.exe"
 
-set "IAS_URL=https://raw.githubusercontent.com/qilaidev/IDM-Activation-Script-Chinese/7918325a8875e4c5f7bdaae194d0a1acb8857e65/IAS.cmd"
-set "IAS_SHA=AC05E42A41D186930DD9676F1B3502C29D1C6EA8003E17229632ED3185DC85AB"
-set "IAS=%WORK%\IAS.cmd"
+set "FREEZE=%WORK%\freeze.ps1"
 set "SETUP=%WORK%\idm_setup.exe"
 set "EXITCODE=0"
 
@@ -83,7 +75,7 @@ echo ============================================================
 echo  IDM Clean Update + Activation
 echo ============================================================
 echo  Installer:  official Tonec Inc. build (signature checked)
-echo  Activation: open-source IDM Activation Script (freeze trial)
+echo  Activation: self-contained trial freeze (no third-party script)
 echo  Crack EXEs: not used
 echo ============================================================
 echo.
@@ -94,13 +86,13 @@ call :check_idm
 call :mark "check_idm done: !IDM_VER!"
 
 if /i "%MODE%"=="reset" (
-  call :run_activation
+  call :run_freeze
   call :restart_idm
   goto :done
 )
 
 if "%DO_UPDATE%"=="1" call :update_idm
-call :run_activation
+call :run_freeze
 call :restart_idm
 goto :done
 
@@ -248,8 +240,8 @@ echo   Installed version: !IDM_VER!
 echo.
 exit /b 0
 
-:run_activation
-echo [2/3] Preparing the open-source activation script...
+:run_freeze
+echo [2/3] Applying the self-contained trial freeze...
 if not exist "%IDM_EXE%" (
   echo   IDM is not installed. Cannot activate.
   set "EXITCODE=2"
@@ -257,119 +249,54 @@ if not exist "%IDM_EXE%" (
   exit /b 2
 )
 
-::  IDM must be closed while the freeze script locks its registry state.
+::  IDM must be closed while the trial keys are being locked.
 taskkill /f /im IDMan.exe >nul 2>&1
 taskkill /f /im IDMBroker.exe >nul 2>&1
 
-powershell -NoProfile -ExecutionPolicy Bypass -Command "$ProgressPreference='SilentlyContinue'; Invoke-WebRequest $env:IAS_URL -UseBasicParsing -TimeoutSec 60 -OutFile $env:IAS" >>"%LOG%" 2>&1
+echo   Writing embedded activation script...
+set "FREEZE_PATH=%FREEZE%"
+set "B64FILE=%WORK%\freeze.b64"
+if exist "%B64FILE%" del /f /q "%B64FILE%" >nul 2>&1
+>>"%B64FILE%" echo cGFyYW0oCiAgICBbUGFyYW1ldGVyKE1hbmRhdG9yeT0kdHJ1ZSldCiAgICBbVmFsaWRhdGVTZXQoJ2ZyZWV6ZScsJ3Jlc2V0JyldCiAgICBbc3RyaW5nXSRNb2RlLAogICAgW3N0cmluZ10kTG9nRmlsZQopCgokRXJyb3JBY3Rpb25QcmVmZXJlbmNlID0gJ1NpbGVudGx5Q29udGludWUnCgpmdW5jdGlvbiBXcml0ZS1Mb2cgewogICAgcGFyYW0oW3N0cmluZ10kTWVzc2FnZSkKICAgICRsaW5lID0gJ1t7MH1dIHsxfScgLWYgKEdldC1EYXRlIC1Gb3JtYXQgJ3l5eXktTU0tZGQgSEg6bW06c3MnKSwgJE1lc3NhZ2UKICAgIFdyaXRlLU91dHB1dCAkbGluZQogICAgaWYgKCRMb2dGaWxlKSB7CiAgICAgICAgdHJ5IHsgQWRkLUNvbnRlbnQgLVBhdGggJExvZ0ZpbGUgLVZhbHVlICRsaW5lIC1FbmNvZGluZyBBU0NJSSAtRXJyb3JBY3Rpb24gU2lsZW50bHlDb250aW51ZSB9IGNhdGNoIHsgfQogICAgfQp9CgojIEVuYWJsZSB0aGUgcHJpdmlsZWdlcyBuZWVkZWQgdG8gdGFrZSBvd25lcnNoaXAgb2YgbG9ja2VkIHJlZ2lzdHJ5IGtleXMuCkFkZC1UeXBlIEAiCnVzaW5nIFN5c3RlbTsKdXNpbmcgU3lzdGVtLlJ1bnRpbWUuSW50ZXJvcFNlcnZpY2VzOwpwdWJsaWMgY2xhc3MgSWRtUHJpdiB7CiAgICBbRGxsSW1wb3J0KCJhZHZhcGkzMi5kbGwiLCBTZXRMYXN0RXJyb3I9dHJ1ZSldCiAgICBwdWJsaWMgc3RhdGljIGV4dGVybiBib29sIE9wZW5Qcm9jZXNzVG9rZW4oSW50UHRyIGgsIHVpbnQgYWNjLCBvdXQgSW50UHRyIHRva2VuKTsKICAgIFtEbGxJbXBvcnQoImFkdmFwaTMyLmRsbCIsIFNldExhc3RFcnJvcj10cnVlKV0KICAgIHB1YmxpYyBzdGF0aWMgZXh0ZXJuIGJvb2wgTG9va3VwUHJpdmlsZWdlVmFsdWUoc3RyaW5nIGhvc3QsIHN0cmluZyBuYW1lLCBvdXQgbG9uZyBsdWlkKTsKICAgIFtEbGxJbXBvcnQoImFkdmFwaTMyLmRsbCIsIFNldExhc3RFcnJvcj10cnVlKV0KICAgIHB1YmxpYyBzdGF0aWMgZXh0ZXJuIGJvb2wgQWRqdXN0VG9rZW5Qcml2aWxlZ2VzKEludFB0ciB0b2tlbiwgYm9vbCBkaXNhYmxlQWxsLCByZWYgVE9LRU5fUFJJVklMRUdFUyBuZXdTdGF0ZSwgaW50IGxlbiwgSW50UHRyIHByZXYsIEludFB0ciByZXRMZW4pOwogICAgW0RsbEltcG9ydCgia2VybmVsMzIuZGxsIildCiAgICBwdWJsaWMgc3RhdGljIGV4dGVybiBJbnRQdHIgR2V0Q3VycmVudFByb2Nlc3MoKTsKICAgIFtEbGxJbXBvcnQoImtlcm5lbDMyLmRsbCIpXQogICAgcHVibGljIHN0YXRpYyBleHRlcm4gYm9vbCBDbG9zZUhhbmRsZShJbnRQdHIgaCk7CiAgICBbU3RydWN0TGF5b3V0KExheW91dEtpbmQuU2VxdWVudGlhbCldCiAgICBwdWJsaWMgc3RydWN0IExVSUQgeyBwdWJsaWMgdWludCBMb3c7IHB1YmxpYyBpbnQgSGlnaDsgfQogICAgW1N0cnVjdExheW91dChMYXlvdXRLaW5kLlNlcXVlbnRpYWwpXQogICAgcHVibGljIHN0cnVjdCBUT0tFTl9QUklWSUxFR0VTIHsgcHVibGljIGludCBDb3VudDsgcHVibGljIExVSUQgTHVpZDsgcHVibGljIGludCBBdHRyaWJ1dGVzOyB9CiAgICBwdWJsaWMgc3RhdGljIGJvb2wgRW5hYmxlKHN0cmluZyBuYW1lKSB7CiAgICAgICAgSW50UHRyIHRva2VuOwogICAgICAgIGlmICghT3BlblByb2Nlc3NUb2tlbihHZXRDdXJyZW50UHJvY2VzcygpLCAweDI4LCBvdXQgdG9rZW4pKSByZXR1cm4gZmFsc2U7CiAgICAgICAgbG9uZyBsdWlkOwogICAgICAgIGlmICghTG9va3VwUHJpdmlsZWdlVmFsdWUobnVsbCwgbmFtZSwgb3V0IGx1aWQpKSB7IENsb3NlSGFuZGxlKHRva2VuKTsgcmV0dXJuIGZhbHNlOyB9CiAgICAgICAgVE9LRU5fUFJJVklMRUdFUyB0cCA9IG5ldyBUT0tFTl9QUklWSUxFR0VTKCk7CiAgICAgICAgdHAuQ291bnQgPSAxOwogICAgICAgIHRwLkx1aWQuTG93ID0gKHVpbnQpbHVpZDsKICAgICAgICB0cC5MdWlkLkhpZ2ggPSAoaW50KShsdWlkID4+IDMyKTsKICAgICAgICB0cC5BdHRyaWJ1dGVzID0gMjsKICAgICAgICBib29sIG9rID0gQWRqdXN0VG9rZW5Qcml2aWxlZ2VzKHRva2VuLCBmYWxzZSwgcmVmIHRwLCAwLCBJbnRQdHIuWmVybywgSW50UHRyLlplcm8pOwogICAgICAgIENsb3NlSGFuZGxlKHRva2VuKTsKICAgICAgICByZXR1cm4gb2s7CiAgICB9Cn0KIkAKCmZvcmVhY2ggKCRwcml2IGluIEAoJ1NlVGFrZU93bmVyc2hpcFByaXZpbGVnZScsJ1NlQmFja3VwUHJpdmlsZWdlJywnU2VSZXN0b3JlUHJpdmlsZWdlJykpIHsKICAgIGlmICgtbm90IFtJZG1Qcml2XTo6RW5hYmxlKCRwcml2KSkgewogICAgICAgIFdyaXRlLUxvZyAiV0FSTklORzogY291bGQgbm90IGVuYWJsZSAkcHJpdiIKICAgIH0KfQoKIyBJRE0gaXMgMzItYml0LCBzbyBvbiA2NC1iaXQgV2luZG93cyBpdHMgdHJpYWwga2V5cyBsaXZlIHVuZGVyIFdPVzY0MzJOb2RlLgokYXJjaCA9IChHZXQtSXRlbVByb3BlcnR5IC1QYXRoICdIS0xNOlxTWVNURU1cQ3VycmVudENvbnRyb2xTZXRcQ29udHJvbFxTZXNzaW9uIE1hbmFnZXJcRW52aXJvbm1lbnQnKS5QUk9DRVNTT1JfQVJDSElURUNUVVJFCmlmICgkYXJjaCAtZXEgJ3g4NicpIHsKICAgICRjbHNpZFJlbCA9ICdTb2Z0d2FyZVxDbGFzc2VzXENMU0lEJwogICAgJGlkbVJlZyAgID0gJ0hLTE1cU09GVFdBUkVcSW50ZXJuZXQgRG93bmxvYWQgTWFuYWdlcicK
+>>"%B64FILE%" echo fSBlbHNlIHsKICAgICRjbHNpZFJlbCA9ICdTb2Z0d2FyZVxDbGFzc2VzXFdPVzY0MzJOb2RlXENMU0lEJwogICAgJGlkbVJlZyAgID0gJ0hLTE1cU09GVFdBUkVcV293NjQzMk5vZGVcSW50ZXJuZXQgRG93bmxvYWQgTWFuYWdlcicKfQoKV3JpdGUtTG9nICJNb2RlPSRNb2RlICBDTFNJRD0kY2xzaWRSZWwiCgokcGFyZW50ID0gW01pY3Jvc29mdC5XaW4zMi5SZWdpc3RyeV06OkN1cnJlbnRVc2VyLk9wZW5TdWJLZXkoJGNsc2lkUmVsKQppZiAoJG51bGwgLWVxICRwYXJlbnQpIHsKICAgIFdyaXRlLUxvZyAiRVJST1I6IGNhbm5vdCBvcGVuIHBhcmVudCBDTFNJRCBrZXkiCiAgICBleGl0IDEKfQokZ3VpZE5hbWVzID0gQCgkcGFyZW50LkdldFN1YktleU5hbWVzKCkgfCBXaGVyZS1PYmplY3QgewogICAgJF8gLW1hdGNoICdeXHtbMC05QS1GYS1mXXs4fS1bMC05QS1GYS1mXXs0fS1bMC05QS1GYS1mXXs0fS1bMC05QS1GYS1mXXs0fS1bMC05QS1GYS1mXXsxMn1cfSQnCn0pCiRwYXJlbnQuQ2xvc2UoKQpXcml0ZS1Mb2cgIkdVSUQga2V5cyBmb3VuZDogJCgkZ3VpZE5hbWVzLkNvdW50KSIKCiMgRmluZCBrZXlzIHRoYXQgbG9vayBsaWtlIElETSB0cmlhbC1zdGF0ZSBrZXlzLiBBIGtleSB0aGF0IGlzIGFscmVhZHkgbG9ja2VkCiMgaXMgaW5jbHVkZWQgdG9vLCBzbyByZXBlYXRlZCBmcmVlemVzIGFuZCByZXNldHMgc3RheSBpZGVtcG90ZW50LgokY2FuZGlkYXRlcyA9IEAoKQpmb3JlYWNoICgkbmFtZSBpbiAkZ3VpZE5hbWVzKSB7CiAgICAkcGF0aCA9ICIkY2xzaWRSZWxcJG5hbWUiCiAgICAka2V5ID0gJG51bGwKICAgIHRyeSB7CiAgICAgICAgJGtleSA9IFtNaWNyb3NvZnQuV2luMzIuUmVnaXN0cnldOjpDdXJyZW50VXNlci5PcGVuU3ViS2V5KCRwYXRoKQogICAgICAgIGlmICgkbnVsbCAtZXEgJGtleSkgewogICAgICAgICAgICAkY2FuZGlkYXRlcyArPSAkbmFtZQogICAgICAgICAgICBXcml0ZS1Mb2cgIiAgJHtuYW1lfTogbG9ja2VkL3VucmVhZGFibGUgLT4gaW5jbHVkZWQiCiAgICAgICAgICAgIGNvbnRpbnVlCiAgICAgICAgfQogICAgICAgICRyZWFzb25zID0gQCgpCiAgICAgICAgJHZhbHVlTmFtZXMgPSBAKCRrZXkuR2V0VmFsdWVOYW1lcygpKQogICAgICAgICRzdWJOYW1lcyAgID0gQCgka2V5LkdldFN1YktleU5hbWVzKCkpCgogICAgICAgIGZvcmVhY2ggKCR2biBpbiAkdmFsdWVOYW1lcykgewogICAgICAgICAgICBpZiAoJHZuIC1tYXRjaCAnTURhdGF8TW9kZWx8c2NhbnNrfFRoZXJhZCcpIHsgJHJlYXNvbnMgKz0gJ21hcmtlcic7IGJyZWFrIH0KICAgICAgICB9CiAgICAgICAgaWYgKCRzdWJOYW1lcyAtY29udGFpbnMgJ1ZlcnNpb24nKSB7CiAgICAgICAgICAgICR2c3ViID0gJGtleS5PcGVuU3ViS2V5KCdWZXJzaW9uJykKICAgICAgICAgICAgaWYgKCRudWxsIC1uZSAkdnN1YikgewogICAgICAgICAgICAgICAgJGR2ID0gW3N0cmluZ10kdnN1Yi5HZXRWYWx1ZSgnJykKICAgICAgICAgICAgICAgIGlmICgkZHYgLW1hdGNoICdeXGQrJCcgLWFuZCAkc3ViTmFtZXMuQ291bnQgLWVxIDEpIHsgJHJlYXNvbnMgKz0gJ3ZlcnNpb24nIH0KICAgICAgICAgICAgICAgICR2c3ViLkNsb3NlKCkKICAgICAgICAgICAgfQogICAgICAgIH0KICAgICAgICAkZGVmID0gW3N0cmluZ10ka2V5LkdldFZhbHVlKCcnKQogICAgICAgIGlmICgkc3ViTmFtZXMuQ291bnQgLWVxIDAgLWFuZCAkdmFsdWVOYW1lcy5Db3VudCAtZXEgMCkgewogICAgICAgICAgICAkcmVhc29ucyArPSAnZW1wdHknCiAgICAgICAgfSBlbHNlaWYgKCRzdWJOYW1lcy5Db3VudCAtZXEgMCAtYW5kICgkZGVmIC1tYXRjaCAnXlxkKyQnIC1vciAkZGVmIC1tYXRjaCAnW1wrPV0nKSkgewogICAgICAgICAgICAkcmVhc29ucyArPSAnZGVmYXVsdCcKICAgICAgICB9CiAgICAgICAgJGtleS5DbG9zZSgpCiAgICAgICAgaWYgKCRyZWFzb25zLkNvdW50IC1ndCAwKSB7CiAgICAgICAgICAgICRjYW5kaWRhdGVzICs9ICRuYW1lCiAgICAgICAgICAgIFdyaXRlLUxvZyAiICAke25hbWV9OiAkKCRyZWFzb25zIC1qb2luICcsJykgLT4gaW5jbHVkZWQiCiAgICAgICAgfQogICAgfSBjYXRjaCB7CiAgICAgICAgaWYgKCRudWxsIC1uZSAka2V5KSB7IHRyeSB7ICRrZXkuQ2xvc2UoKSB9IGNhdGNoIHsgfSB9CiAgICAgICAgJGNhbmRpZGF0ZXMgKz0gJG5hbWUKICAgICAgICBXcml0ZS1Mb2cgIiAgJHtuYW1lfTogdW5yZWFkYWJsZSAtPiBpbmNsdWRlZCIKICAgIH0KfQpXcml0ZS1Mb2cgIkNhbmRpZGF0ZSBrZXlzOiAkKCRjYW5kaWRhdGVzLkNvdW50KSIKCmZ1bmN0aW9uIFVubG9jay1LZXkgewogICAgcGFyYW0oW3N0cmluZ10kUGF0aCkKICAgICRhZG1pbnMgPSBOZXctT2JqZWN0IFN5c3RlbS5TZWN1cml0eS5QcmluY2lwYWwuU2VjdXJpdHlJZGVudGlmaWVyKCdTLTEtNS0zMi01NDQnKQogICAgJHJzdyA9IFtNaWNyb3NvZnQuV2luMzIuUmVnaXN0cnlLZXlQZXJtaXNzaW9uQ2hlY2tdOjpSZWFkV3JpdGVTdWJUcmVlCiAgICAkdG8gID0gW1N5c3RlbS5TZWN1cml0eS5BY2Nlc3NDb250cm9sLlJlZ2lzdHJ5UmlnaHRzXTo6VGFrZU93bmVyc2hpcAogICAgJGNwICA9IFtTeXN0ZW0uU2VjdXJpdHkuQWNjZXNzQ29udHJvbC5SZWdpc3RyeVJpZ2h0c106
+>>"%B64FILE%" echo OkNoYW5nZVBlcm1pc3Npb25zCgogICAgJGtleSA9IFtNaWNyb3NvZnQuV2luMzIuUmVnaXN0cnldOjpDdXJyZW50VXNlci5PcGVuU3ViS2V5KCRQYXRoLCAkcnN3LCAkdG8pCiAgICBpZiAoJG51bGwgLWVxICRrZXkpIHsgdGhyb3cgImNhbm5vdCB0YWtlIG93bmVyc2hpcDogJFBhdGgiIH0KICAgICRhY2wgPSBOZXctT2JqZWN0IFN5c3RlbS5TZWN1cml0eS5BY2Nlc3NDb250cm9sLlJlZ2lzdHJ5U2VjdXJpdHkKICAgICRhY2wuU2V0T3duZXIoJGFkbWlucykKICAgICRrZXkuU2V0QWNjZXNzQ29udHJvbCgkYWNsKQoKICAgICRrZXkyID0gJGtleS5PcGVuU3ViS2V5KCcnLCAkcnN3LCAkY3ApCiAgICBpZiAoJG51bGwgLWVxICRrZXkyKSB7ICRrZXkuQ2xvc2UoKTsgdGhyb3cgImNhbm5vdCBjaGFuZ2UgcGVybWlzc2lvbnM6ICRQYXRoIiB9CiAgICAkYWNsMiA9IE5ldy1PYmplY3QgU3lzdGVtLlNlY3VyaXR5LkFjY2Vzc0NvbnRyb2wuUmVnaXN0cnlTZWN1cml0eQogICAgJHJ1bGUgPSBOZXctT2JqZWN0IFN5c3RlbS5TZWN1cml0eS5BY2Nlc3NDb250cm9sLlJlZ2lzdHJ5QWNjZXNzUnVsZSgkYWRtaW5zLCdGdWxsQ29udHJvbCcsJ0NvbnRhaW5lckluaGVyaXQnLCdOb25lJywnQWxsb3cnKQogICAgJGFjbDIuUmVzZXRBY2Nlc3NSdWxlKCRydWxlKQogICAgJGtleTIuU2V0QWNjZXNzQ29udHJvbCgkYWNsMikKICAgICRrZXkyLkNsb3NlKCkKICAgICRrZXkuQ2xvc2UoKQp9CgpmdW5jdGlvbiBMb2NrLUtleSB7CiAgICBwYXJhbShbc3RyaW5nXSRQYXRoKQogICAgJG5vYm9keSAgID0gTmV3LU9iamVjdCBTeXN0ZW0uU2VjdXJpdHkuUHJpbmNpcGFsLlNlY3VyaXR5SWRlbnRpZmllcignUy0xLTAtMCcpCiAgICAkZXZlcnlvbmUgPSBOZXctT2JqZWN0IFN5c3RlbS5TZWN1cml0eS5QcmluY2lwYWwuU2VjdXJpdHlJZGVudGlmaWVyKCdTLTEtMS0wJykKICAgICRyc3cgPSBbTWljcm9zb2Z0LldpbjMyLlJlZ2lzdHJ5S2V5UGVybWlzc2lvbkNoZWNrXTo6UmVhZFdyaXRlU3ViVHJlZQogICAgJHRvICA9IFtTeXN0ZW0uU2VjdXJpdHkuQWNjZXNzQ29udHJvbC5SZWdpc3RyeVJpZ2h0c106OlRha2VPd25lcnNoaXAKICAgICRjcCAgPSBbU3lzdGVtLlNlY3VyaXR5LkFjY2Vzc0NvbnRyb2wuUmVnaXN0cnlSaWdodHNdOjpDaGFuZ2VQZXJtaXNzaW9ucwoKICAgICRrZXkgPSBbTWljcm9zb2Z0LldpbjMyLlJlZ2lzdHJ5XTo6Q3VycmVudFVzZXIuT3BlblN1YktleSgkUGF0aCwgJHJzdywgJHRvKQogICAgaWYgKCRudWxsIC1lcSAka2V5KSB7IHRocm93ICJjYW5ub3QgdGFrZSBvd25lcnNoaXA6ICRQYXRoIiB9CiAgICAkYWNsID0gTmV3LU9iamVjdCBTeXN0ZW0uU2VjdXJpdHkuQWNjZXNzQ29udHJvbC5SZWdpc3RyeVNlY3VyaXR5CiAgICAkYWNsLlNldE93bmVyKCRub2JvZHkpCiAgICAka2V5LlNldEFjY2Vzc0NvbnRyb2woJGFjbCkKCiAgICAka2V5MiA9ICRrZXkuT3BlblN1YktleSgnJywgJHJzdywgJGNwKQogICAgaWYgKCRudWxsIC1lcSAka2V5MikgeyAka2V5LkNsb3NlKCk7IHRocm93ICJjYW5ub3QgY2hhbmdlIHBlcm1pc3Npb25zOiAkUGF0aCIgfQogICAgJGFjbDIgPSBOZXctT2JqZWN0IFN5c3RlbS5TZWN1cml0eS5BY2Nlc3NDb250cm9sLlJlZ2lzdHJ5U2VjdXJpdHkKICAgICRydWxlID0gTmV3LU9iamVjdCBTeXN0ZW0uU2VjdXJpdHkuQWNjZXNzQ29udHJvbC5SZWdpc3RyeUFjY2Vzc1J1bGUoJGV2ZXJ5b25lLCdGdWxsQ29udHJvbCcsJ0NvbnRhaW5lckluaGVyaXQnLCdOb25lJywnRGVueScpCiAgICAkYWNsMi5SZXNldEFjY2Vzc1J1bGUoJHJ1bGUpCiAgICAka2V5Mi5TZXRBY2Nlc3NDb250cm9sKCRhY2wyKQogICAgJGtleTIuQ2xvc2UoKQogICAgJGtleS5DbG9zZSgpCn0KCiR0cmlhbE5hbWVzID0gQCgnRk5hbWUnLCdMTmFtZScsJ1NlcmlhbCcsJ3R2ZnJkdCcsJ3JhZHhjbnQnLCdMc3RDaGVjaycsJ0xhc3RDaGVja1FVJykKJGRtUmVnID0gJ0hLQ1VcU29mdHdhcmVcRG93bmxvYWRNYW5hZ2VyJwoKIyBDbG9zZSBJRE0gc28gaXQgY2Fubm90IHJld3JpdGUgdHJpYWwgc3RhdGUgd2hpbGUgd2Ugd29yay4KR2V0LVByb2Nlc3MgLU5hbWUgSURNYW4sSURNQnJva2VyIC1FcnJvckFjdGlvbiBTaWxlbnRseUNvbnRpbnVlIHwgU3RvcC1Qcm9jZXNzIC1Gb3JjZSAtRXJyb3JBY3Rpb24gU2lsZW50bHlDb250aW51ZQoKaWYgKCRNb2RlIC1lcSAnZnJlZXplJykgewogICAgJGJhY2t1cERpciA9IEpvaW4tUGF0aCAkZW52OkxPQ0FMQVBQREFUQSAnSURNX0NsZWFuXGJhY2t1cCcKICAgIE5ldy1JdGVtIC1JdGVtVHlwZSBEaXJlY3RvcnkgLVBhdGggJGJhY2t1cERpciAtRm9yY2UgfCBPdXQtTnVsbAogICAgJHN0YW1wID0gR2V0LURhdGUgLUZvcm1hdCAneXl5eU1NZGQtSEhtbXNzJwoKICAgICYgcmVnLmV4ZSBleHBvcnQgJGRtUmVnIChKb2luLVBhdGggJGJhY2t1cERpciAiRG93bmxvYWRNYW5hZ2VyLSRzdGFtcC5yZWciKSAveSAyPiYxIHwgT3V0LU51bGwKICAgICYgcmVnLmV4ZSBleHBvcnQgJGlkbVJlZyAoSm9pbi1QYXRoICRiYWNrdXBEaXIgIklETS1IS0xNLSRzdGFtcC5yZWciKSAveSAyPiYxIHwgT3V0LU51bGwKICAgIFdyaXRlLUxvZyAiUmVnaXN0cnkgYmFja3VwcyB3cml0dGVuIHRvICRiYWNrdXBEaXIi
+>>"%B64FILE%" echo CgogICAgZm9yZWFjaCAoJG4gaW4gJHRyaWFsTmFtZXMpIHsKICAgICAgICAmIHJlZy5leGUgZGVsZXRlICRkbVJlZyAvdiAkbiAvZiAyPiYxIHwgT3V0LU51bGwKICAgIH0KICAgIFdyaXRlLUxvZyAiUmVtb3ZlZCB0cmlhbCB2YWx1ZXMgZnJvbSAkZG1SZWciCgogICAgJiByZWcuZXhlIGFkZCAkaWRtUmVnIC92IEFkdkludERyaXZlckVuYWJsZWQyIC90IFJFR19EV09SRCAvZCAxIC9mIDI+JjEgfCBPdXQtTnVsbAogICAgV3JpdGUtTG9nICJTZXQgQWR2SW50RHJpdmVyRW5hYmxlZDI9MSIKCiAgICBmb3JlYWNoICgkbmFtZSBpbiAkY2FuZGlkYXRlcykgewogICAgICAgICRwYXRoID0gIiRjbHNpZFJlbFwkbmFtZSIKICAgICAgICB0cnkgewogICAgICAgICAgICBVbmxvY2stS2V5ICRwYXRoCiAgICAgICAgICAgICYgcmVnLmV4ZSBleHBvcnQgIkhLQ1VcJGNsc2lkUmVsXCRuYW1lIiAoSm9pbi1QYXRoICRiYWNrdXBEaXIgIkNMU0lELSRuYW1lLSRzdGFtcC5yZWciKSAveSAyPiYxIHwgT3V0LU51bGwKICAgICAgICAgICAgTG9jay1LZXkgJHBhdGgKICAgICAgICAgICAgdHJ5IHsKICAgICAgICAgICAgICAgIFJlbW92ZS1JdGVtIC1QYXRoICJIS0NVOlwkY2xzaWRSZWxcJG5hbWUiIC1SZWN1cnNlIC1Gb3JjZSAtRXJyb3JBY3Rpb24gU3RvcCB8IE91dC1OdWxsCiAgICAgICAgICAgICAgICBXcml0ZS1Mb2cgIiAgJG5hbWUgOiByZW1vdmVkIgogICAgICAgICAgICB9IGNhdGNoIHsKICAgICAgICAgICAgICAgIFdyaXRlLUxvZyAiICAkbmFtZSA6IGxvY2tlZCIKICAgICAgICAgICAgfQogICAgICAgIH0gY2F0Y2ggewogICAgICAgICAgICBXcml0ZS1Mb2cgIiAgJG5hbWUgOiBFUlJPUiAkKCRfLkV4Y2VwdGlvbi5NZXNzYWdlKSIKICAgICAgICB9CiAgICB9CiAgICBXcml0ZS1Mb2cgJ0ZSRUVaRV9ET05FJwogICAgZXhpdCAwCn0KCiMgcmVzZXQgbW9kZTogdW5sb2NrIHRoZSB0cmlhbCBrZXlzLCBjbGVhciB0aGUgaGVscGVyIGZsYWcgYW5kIHRyaWFsIHZhbHVlcwpmb3JlYWNoICgkbmFtZSBpbiAkY2FuZGlkYXRlcykgewogICAgJHBhdGggPSAiJGNsc2lkUmVsXCRuYW1lIgogICAgdHJ5IHsKICAgICAgICBVbmxvY2stS2V5ICRwYXRoCiAgICAgICAgV3JpdGUtTG9nICIgICRuYW1lIDogdW5sb2NrZWQiCiAgICB9IGNhdGNoIHsKICAgICAgICBXcml0ZS1Mb2cgIiAgJG5hbWUgOiBFUlJPUiAkKCRfLkV4Y2VwdGlvbi5NZXNzYWdlKSIKICAgIH0KfQomIHJlZy5leGUgZGVsZXRlICRpZG1SZWcgL3YgQWR2SW50RHJpdmVyRW5hYmxlZDIgL2YgMj4mMSB8IE91dC1OdWxsCmZvcmVhY2ggKCRuIGluICR0cmlhbE5hbWVzKSB7CiAgICAmIHJlZy5leGUgZGVsZXRlICRkbVJlZyAvdiAkbiAvZiAyPiYxIHwgT3V0LU51bGwKfQpXcml0ZS1Mb2cgJ1JFU0VUX0RPTkUnCmV4aXQgMAo=
+
+powershell -NoProfile -Command "$t=[IO.File]::ReadAllText($env:B64FILE) -replace '\r','' -replace '\n',''; $b=[Convert]::FromBase64String($t); [IO.File]::WriteAllBytes($env:FREEZE_PATH,$b)" >>"%LOG%" 2>&1
 if errorlevel 1 (
-  echo   Could not download the activation script. See: %LOG%
+  echo   Could not write the activation script. See: %LOG%
   set "EXITCODE=2"
   echo.
   exit /b 2
 )
-call :mark "activation: ias downloaded"
-
-powershell -NoProfile -Command "(Get-FileHash $env:IAS -Algorithm SHA256).Hash" > "%WORK%\hash.txt" 2>nul
-set "IAS_HASH="
-set /p IAS_HASH=<"%WORK%\hash.txt"
-if /i not "!IAS_HASH!"=="%IAS_SHA%" (
-  echo   SHA256 mismatch. The activation script was not run.
-  echo   Expected: %IAS_SHA%
-  echo   Got:      !IAS_HASH!
-  del /f /q "%IAS%" >nul 2>&1
+if not exist "%FREEZE%" (
+  echo   Activation script was not created.
   set "EXITCODE=2"
   echo.
   exit /b 2
 )
-call :mark "activation: hash ok"
+call :mark "activation: script written"
 
-::  GitHub serves the script blob with LF line endings, but cmd.exe needs CRLF.
-::  Convert after the hash check so the pinned SHA256 still applies to the
-::  downloaded bytes. The conversion is byte-level and keeps the GBK encoding.
-echo   Normalizing line endings for cmd.exe...
-powershell -NoProfile -Command "$p=$env:IAS; $b=[IO.File]::ReadAllBytes($p); $o=New-Object System.Collections.Generic.List[byte]; for($i=0;$i -lt $b.Length;$i++){ if($b[$i] -eq 10 -and ($i -eq 0 -or $b[$i-1] -ne 13)){ $o.Add(13) }; $o.Add($b[$i]) }; [IO.File]::WriteAllBytes($p,$o.ToArray())"
-if errorlevel 1 (
-  echo   Could not normalize the activation script.
-  set "EXITCODE=2"
-  echo.
-  exit /b 2
-)
-powershell -NoProfile -Command "$b=[IO.File]::ReadAllBytes($env:IAS); for($i=0;$i -lt $b.Length;$i++){ if($b[$i] -eq 10 -and ($i -eq 0 -or $b[$i-1] -ne 13)){ exit 1 } }; exit 0"
-if errorlevel 1 (
-  echo   Line-ending check failed. The activation script was not run.
-  set "EXITCODE=2"
-  echo.
-  exit /b 2
-)
-call :mark "activation: line endings normalized"
+set "FMODE=freeze"
+if /i "%MODE%"=="reset" set "FMODE=reset"
+powershell -NoProfile -ExecutionPolicy Bypass -File "%FREEZE%" -Mode %FMODE% -LogFile "%WORK%\freeze.log" >>"%LOG%" 2>&1
+set "RC=%errorlevel%"
+call :mark "activation: rc=%RC%"
 
-set "IAS_ARGS=/frz"
-if /i "%MODE%"=="reset" set "IAS_ARGS=/res"
-if /i "%MODE%"=="act" set "IAS_ARGS=/act"
-
-::  The script cannot parse /log= paths that contain spaces; fall back to its
-::  own default log location in that case.
-set "IAS_LOG=%WORK%\ias.log"
-if not "%WORK: =%"=="%WORK%" set "IAS_LOG="
-set "IAS_LOGPARM="
-if defined IAS_LOG set "IAS_LOGPARM=/log=!IAS_LOG!"
-
-::  The script is GBK-encoded. Run it under code page 936 so cmd.exe does not
-::  mistake GBK trail bytes for operators, then restore the previous code page.
-set "OLDCP="
-for /f "tokens=2 delims=:" %%c in ('chcp') do set "OLDCP=%%c"
-set "OLDCP=%OLDCP: =%"
-if not defined OLDCP set "OLDCP=437"
-
-if /i "%MODE%"=="act" (
-  echo   WARNING: Generated serial activation can trigger IDM's fake-serial
-  echo            check. Freeze mode is the recommended clean option.
-)
-
-echo   Applying %MODE% (silent)...
-call :run_ias %IAS_ARGS%
-set "RC=!errorlevel!"
-call :mark "activation: ias rc=!RC!"
-
-if "!RC!"=="0" (
-  echo   Activation script completed.
+if "%RC%"=="0" (
+  if /i "%FMODE%"=="freeze" (
+    echo   Trial frozen successfully.
+  ) else (
+    echo   Trial state unlocked.
+  )
   echo.
   exit /b 0
 )
 
-echo   Activation script returned code !RC!.
-if /i "%MODE%"=="freeze" (
-  echo   Trying a clean reset followed by freeze...
-  call :run_ias /res
-  call :run_ias /frz
-  set "RC=!errorlevel!"
-)
-
-if not "!RC!"=="0" if /i "%MODE%"=="freeze" (
-  echo   Freeze failed. Trying generated activation as a last resort...
-  call :run_ias /act
-  set "RC=!errorlevel!"
-)
-
-if not "!RC!"=="0" (
-  echo   Activation failed. IDM was updated but the trial was not frozen.
-  echo   Check the logs in: %WORK%
-  set "EXITCODE=2"
-  echo.
-  exit /b 2
-)
-
-echo   Activation completed after retry.
+echo   Activation failed with code %RC%. See: %WORK%\freeze.log
+set "EXITCODE=2"
 echo.
-exit /b 0
-
-:run_ias
-chcp 936 >nul 2>&1
-cmd /c ""%IAS%" %* /silent %IAS_LOGPARM%"
-set "RC=!errorlevel!"
-chcp %OLDCP% >nul 2>&1
-exit /b !RC!
+exit /b 2
 
 :restart_idm
 echo [3/3] Restarting IDM...
@@ -400,12 +327,11 @@ exit /b %EXITCODE%
 echo Usage: %~nx0 [options]
 echo.
 echo   (no options)   Update IDM, freeze the 30-day trial, restart IDM
-echo   /act           Update IDM, apply generated registration, restart IDM
-echo   /reset         Reset IDM activation/trial, restart IDM
+echo   /reset         Unlock the trial state, restart IDM
 echo   /noupdate      Skip the IDM update
 echo   /yes           Auto-confirm quarantine of the old crack files
 echo   /help          Show this help
 echo.
-echo The default freeze mode is the recommended clean option. It does not
-echo write a fake serial and does not patch IDMan.exe.
+echo The default freeze mode keeps IDM usable without a fake serial and
+echo without patching IDMan.exe. No external activation script is used.
 exit /b 0

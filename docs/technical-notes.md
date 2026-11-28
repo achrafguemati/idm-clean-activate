@@ -36,19 +36,13 @@ Installs IDM 6.43.19.2
 
 The batch refuses to run the installer unless the Authenticode status is `Valid` and the signer matches Tonec Inc.
 
-### Activation script
+### Activation code
 
-```
-https://github.com/qilaidev/IDM-Activation-Script-Chinese
-commit 7918325a8875e4c5f7bdaae194d0a1acb8857e65
-IAS.cmd SHA256 AC05E42A41D186930DD9676F1B3502C29D1C6EA8003E17229632ED3185DC85AB
-```
-
-The raw GitHub file is LF-terminated and GBK-encoded. The batch verifies the hash first, then converts LF to CRLF at the byte level (preserving GBK) and runs it under code page 936.
+The activation routine is `freeze.ps1`, stored in this repository and embedded in the batch as base64. The batch decodes it at runtime into `%LOCALAPPDATA%\IDM_Clean\freeze.ps1` and executes it, so no external script is downloaded and the batch remains a single file.
 
 ## Freeze mode
 
-`/frz` does not write a serial and does not patch `IDMan.exe`. It:
+Freeze mode does not write a serial and does not patch `IDMan.exe`. It:
 
 - removes the trial timestamp values under `HKCU\Software\DownloadManager`
 - sets `AdvIntDriverEnabled2=1` under `HKLM\SOFTWARE\Wow6432Node\Internet Download Manager`
@@ -60,10 +54,9 @@ On the test machine, six CLSID keys were locked and a write attempt returned `Ac
 
 ```
 %LOCALAPPDATA%\IDM_Clean\idm_clean.log
-%LOCALAPPDATA%\IDM_Clean\ias.log
+%LOCALAPPDATA%\IDM_Clean\freeze.log
+%LOCALAPPDATA%\IDM_Clean\backup\
 ```
-
-`ias.log` is GBK-encoded because the activation script is Chinese.
 
 ## Rollback
 
@@ -73,4 +66,4 @@ Run:
 IDM_Clean_Activate.cmd /reset
 ```
 
-The activation script also writes `.reg` backups to `%SystemRoot%\Temp` before changing CLSID keys. To remove IDM entirely, use Windows Settings > Apps.
+The activator writes `.reg` backups to `%LOCALAPPDATA%\IDM_Clean\backup\` before changing CLSID keys. To remove IDM entirely, use Windows Settings > Apps.

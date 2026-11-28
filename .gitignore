@@ -1,6 +1,7 @@
 # Local downloads and logs
 *.exe
 *.log
+h.md
 
 # Windows
 Thumbs.db

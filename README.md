@@ -28,7 +28,7 @@ No bundled executables, no binary patching, no Defender exclusions.
 
 ## Usage
 
-Download [`IDM_Clean_Activate.cmd`](https://raw.githubusercontent.com/achrafguemati/idm-clean-activate/main/IDM_Clean_Activate.cmd) and double-click it, or run it from a terminal:
+Download [`IDM_Clean_Activate.cmd`](https://github.com/achrafguemati/idm-clean-activate/releases/latest/download/IDM_Clean_Activate.cmd) and double-click it, or run it from a terminal:
 
 ```bat
 IDM_Clean_Activate.cmd

@@ -1,0 +1,4 @@
+# Keep Windows batch files byte-exact.
+# Without this, Git normalizes CRLF to LF and raw GitHub downloads break cmd.exe.
+*.cmd -text
+*.bat -text

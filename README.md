@@ -38,6 +38,7 @@ IDM_Clean_Activate.cmd
 | --- | --- |
 | *(none)* | Update IDM, freeze the 30-day trial, restart IDM |
 | `/reset` | Unlock the trial state, restart IDM |
+| `/status` | Show current freeze state (read-only) |
 | `/noupdate` | Skip the IDM update |
 | `/yes` | Auto-confirm quarantine of known-malware files |
 | `/help` | Show help |
@@ -51,6 +52,16 @@ IDM_Clean_Activate.cmd
 5. Restarts IDM.
 
 The activation code lives inside the `.cmd` file as base64, so the batch is genuinely one file and needs no external script. The readable source is also provided as `freeze.ps1` in this repository.
+
+## Checking the state
+
+Run `IDM_Clean_Activate.cmd /status`. It does not change anything and prints:
+
+- installed IDM version and whether IDM is running
+- `AdvIntDriverEnabled2` value
+- the HKCU trial values (IDM recreates some of these at startup — normal)
+- each IDM CLSID key: `LOCKED` or `WRITABLE`
+- `RESULT: FROZEN` when all detected keys are locked
 
 ## Notes
 

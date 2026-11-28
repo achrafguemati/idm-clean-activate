@@ -58,6 +58,12 @@ On the test machine, six CLSID keys were locked and a write attempt returned `Ac
 %LOCALAPPDATA%\IDM_Clean\backup\
 ```
 
+## Status check
+
+`IDM_Clean_Activate.cmd /status` runs the same PowerShell with `-Mode status`. It only reads state: it reports the IDM version, whether IDM is running, `AdvIntDriverEnabled2`, the HKCU trial values, and for each detected CLSID key whether it is `LOCKED` or `WRITABLE`. It prints `RESULT: FROZEN` when all detected keys are locked. A key is considered locked when `OpenSubKey` cannot open it — a write attempt is not needed.
+
+Note that IDM recreates some `HKCU\Software\DownloadManager` trial values when it starts; that does not undo the freeze. The CLSID key locks are the mechanism that holds the trial state.
+
 ## Rollback
 
 Run:

@@ -1,6 +1,6 @@
 param(
     [Parameter(Mandatory=$true)]
-    [ValidateSet('freeze','reset')]
+    [ValidateSet('freeze','reset','status')]
     [string]$Mode,
     [string]$LogFile
 )
@@ -177,6 +177,58 @@ function Lock-Key {
 
 $trialNames = @('FName','LName','Serial','tvfrdt','radxcnt','LstCheck','LastCheckQU')
 $dmReg = 'HKCU\Software\DownloadManager'
+
+if ($Mode -eq 'status') {
+    Write-Log '===== STATUS ====='
+    $idmExe = Join-Path ${env:ProgramFiles(x86)} 'Internet Download Manager\IDMan.exe'
+    if (-not (Test-Path $idmExe)) { $idmExe = Join-Path $env:ProgramFiles 'Internet Download Manager\IDMan.exe' }
+    if (Test-Path $idmExe) {
+        Write-Log "IDM installed: $((Get-Item $idmExe).VersionInfo.FileVersion)"
+    } else {
+        Write-Log 'IDM installed: NO'
+    }
+    $proc = Get-Process -Name IDMan -ErrorAction SilentlyContinue
+    if ($proc) { Write-Log "IDM running: YES (PID $($proc.Id))" } else { Write-Log 'IDM running: NO' }
+
+    $flagOut = & reg.exe query $idmReg /v AdvIntDriverEnabled2 2>&1
+    if ($LASTEXITCODE -eq 0 -and (($flagOut -join ' ') -match '0x1')) {
+        Write-Log 'AdvIntDriverEnabled2: 1'
+    } else {
+        Write-Log 'AdvIntDriverEnabled2: NOT SET'
+    }
+
+    $present = @()
+    foreach ($n in $trialNames) {
+        $null = & reg.exe query $dmReg /v $n 2>&1
+        if ($LASTEXITCODE -eq 0) { $present += $n }
+    }
+    if ($present.Count -eq 0) {
+        Write-Log 'Trial timestamp values in HKCU: NONE'
+    } else {
+        Write-Log "Trial timestamp values in HKCU: $($present -join ', ') (IDM recreates these at startup; the CLSID locks are the freeze)"
+    }
+
+    $locked = 0
+    foreach ($name in $candidates) {
+        $path = "$clsidRel\$name"
+        $k = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($path)
+        if ($null -eq $k) {
+            $locked++
+            Write-Log "  $name : LOCKED"
+        } else {
+            Write-Log "  $name : WRITABLE"
+            $k.Close()
+        }
+    }
+    Write-Log "Locked CLSID keys: $locked of $($candidates.Count)"
+    if ($candidates.Count -gt 0 -and $locked -eq $candidates.Count) {
+        Write-Log 'RESULT: FROZEN'
+    } else {
+        Write-Log 'RESULT: NOT FROZEN'
+    }
+    Write-Log 'STATUS_DONE'
+    exit 0
+}
 
 # Close IDM so it cannot rewrite trial state while we work.
 Get-Process -Name IDMan,IDMBroker -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue

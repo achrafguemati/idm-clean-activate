@@ -51,10 +51,10 @@ public class NativeMethods {
     public static extern bool CloseHandle(IntPtr hObject);
 
     [DllImport("kernel32.dll", SetLastError = true)]
-    public static extern bool ResumeThread(IntPtr hThread);
+    public static extern bool SuspendThread(IntPtr hThread);
 
     [DllImport("kernel32.dll", SetLastError = true)]
-    public static extern bool SuspendThread(IntPtr hThread);
+    public static extern bool ResumeThread(IntPtr hThread);
 
     [DllImport("kernel32.dll", SetLastError = true)]
     public static extern bool CreateProcess(
@@ -187,30 +187,30 @@ if ($Mode -eq 'patch') {
     }
 
     $pid = $pi.dwProcessId
-    $tid = $pi.dwThreadId
+    $tid = $pi.hThread
     Write-Log "IDMan.exe started in suspended state (PID: $pid)"
 
-    $hProcess = $pi.hProcess
-    $hThread = $pi.hThread
-
     # Get module base address
-    $modBase = $baseAddr = $null
     $proc = Get-Process -Id $pid -ErrorAction SilentlyContinue
-    if ($proc) {
-        $mod = $proc.Modules | Where-Object { $_.ModuleName -eq 'IDMan.exe' }
-        if ($mod) {
-            $baseAddr = $mod.BaseAddress
-            Write-Log "IDMan.exe base address: 0x$($baseAddr.ToString('X8'))"
-        }
-    }
-
-    if (-not $baseAddr) {
-        Write-Log "ERROR: Could not find IDMan.exe module base address"
+    if (-not $proc) {
+        Write-Log "ERROR: Could not find IDMan.exe process"
         [NativeMethods]::ResumeThread($hThread)
         [NativeMethods]::CloseHandle($hProcess)
         [NativeMethods]::CloseHandle($hThread)
         exit 1
     }
+
+    $mod = $proc.Modules | Where-Object { $_.ModuleName -eq 'IDMan.exe' }
+    if (-not $mod) {
+        Write-Log "ERROR: Could not find IDMan.exe module"
+        [NativeMethods]::ResumeThread($hThread)
+        [NativeMethods]::CloseHandle($hProcess)
+        [NativeMethods]::CloseHandle($hThread)
+        exit 1
+    }
+
+    $baseAddr = $mod.BaseAddress
+    Write-Log "IDMan.exe base address: 0x$($baseAddr.ToString('X8'))"
 
     # Apply code patches
     $total = 0
@@ -333,6 +333,7 @@ if ($Mode -eq 'status') {
 }
 
 if ($Mode -eq 'register') {
+    # Lifetime registration
     $backupDir = Join-Path $env:LOCALAPPDATA 'IDM_Clean\backup'
     New-Item -ItemType Directory -Path $backupDir -Force | Out-Null
     $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
@@ -340,18 +341,23 @@ if ($Mode -eq 'register') {
     & reg.exe export $idmReg (Join-Path $backupDir "IDM-HKLM-$stamp.reg") /y 2>&1 | Out-Null
     Write-Log "Registry backups written to $backupDir"
 
+    # Clear ALL existing trial/registration values
     $trialNames = @('FName','LName','Serial','tvfrdt','radxcnt','LstCheck','LastCheckQU','idmvers','Registered')
     foreach ($n in $trialNames) {
         & reg.exe delete $dmReg /v $n /f 2>&1 | Out-Null
     }
     Write-Log "Cleared trial values from $dmReg"
 
+    # Set registration data (matching crack EXE)
     $userName = [System.Environment]::UserName
     & reg.exe add $dmReg /v FName /t REG_SZ /d $userName /f 2>&1 | Out-Null
     & reg.exe add $dmReg /v LName /t REG_SZ /d "" /f 2>&1 | Out-Null
+    # NOTE: Serial NOT set - binary patch bypasses serial validation
+    # NOTE: idmvers NOT changed - binary patch handles it
     & reg.exe add $dmReg /v Registered /t REG_DWORD /d 1 /f 2>&1 | Out-Null
     Write-Log "Set FName=$userName, LName=(empty), Registered=1 in $dmReg"
 
+    # Mark IDM as registered/activated
     & reg.exe add $idmReg /v AdvIntDriverEnabled2 /t REG_DWORD /d 1 /f 2>&1 | Out-Null
     & reg.exe add $idmReg /v Registered /t REG_DWORD /d 1 /f 2>&1 | Out-Null
     $idmRegNonWow = $idmReg -replace 'Wow6432Node\\', ''

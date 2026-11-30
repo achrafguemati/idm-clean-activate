@@ -1,103 +1,77 @@
 @echo off
 setlocal EnableExtensions EnableDelayedExpansion
-title IDM Clean Activate v2.0
+title IDM Clean Activate - Simple Version
 
 :: ============================================================================
-::  IDM Clean Update + Activation v2.0
-::  Simple registry activation - works reliably
+::  IDM Clean Activate - Simple Working Version
 :: ============================================================================
 
-set "MODE=register"
-set "SHOW_HELP=0"
+echo ============================================================================
+echo  IDM Clean Activate - Simple Version
+echo ============================================================================
+echo.
 
-if not "%~1"=="" (
-  for %%A in (%*) do (
-    if /i "%%A"=="/register" set "MODE=register"
-    if /i "%%A"=="/freeze" set "MODE=freeze"
-    if /i "%%A"=="/reset" set "MODE=reset"
-    if /i "%%A"=="/status" set "MODE=status"
-    if /i "%%A"=="/help" set "SHOW_HELP=1"
-    if /i "%%A"=="/?" set "SHOW_HELP=1"
-  )
-)
-if "%SHOW_HELP%"=="1" goto :usage
-
-:: Administrator check
-fltmc >nul 2>&1
-if errorlevel 1 (
-  echo   Requesting administrator rights...
-  powershell -NoProfile -ExecutionPolicy Bypass -Command "Start-Process -FilePath '%~f0' -Verb RunAs" >nul 2>&1
-  exit /b
+:: Check admin rights
+net session >nul 2>&1
+if %errorlevel% neq 0 (
+    echo ERROR: This script requires Administrator rights!
+    echo Right-click this file and select "Run as administrator"
+    pause
+    exit /b 1
 )
 
-set "WORK=%LOCALAPPDATA%\IDM_Clean"
-if not exist "%WORK%" mkdir "%WORK%" >nul 2>&1
-set "LOG=%WORK%\idm_clean.log"
+echo [OK] Running as Administrator
+echo.
 
+:: Find IDM
 set "IDM_DIR=%ProgramFiles(x86)%\Internet Download Manager"
 if not exist "%IDM_DIR%\IDMan.exe" set "IDM_DIR=%ProgramFiles%\Internet Download Manager"
 set "IDM_EXE=%IDM_DIR%\IDMan.exe"
 
-cls
-echo ============================================================================
-echo  IDM Clean Activate v2.0
-echo ============================================================================
-echo.
-
-:: Check if IDM is installed
 if not exist "%IDM_EXE%" (
-  echo   ERROR: IDM not found at:
-  echo   %IDM_EXE%
-  pause
-  exit /b 1
+    echo ERROR: IDM not found!
+    echo Checked: %IDM_DIR%
+    pause
+    exit /b 1
 )
 
-echo   IDM found: %IDM_EXE%
+echo [OK] IDM found: %IDM_EXE%
 echo.
 
 :: Close IDM if running
 taskkill /f /im IDMan.exe >nul 2>&1
 taskkill /f /im IDMBroker.exe >nul 2>&1
+echo [OK] IDM processes closed
+echo.
 
-echo   Applying registry registration...
+:: Apply registry
+echo Applying registry registration...
 
-:: Set registration values (matching crack EXE)
 reg add "HKCU\Software\DownloadManager" /v FName /t REG_SZ /d "%USERNAME%" /f >nul 2>&1
-reg add "HKCU\Software\DownloadManager" /v LName /t REG_SZ /d "" /f 2>&1 | Out-Null
-reg add "HKCU\Software\DownloadManager" /v Registered /t REG_DWORD /d 1 /f 2>&1 | Out-Null
-reg add "HKCU\Software\DownloadManager" /v tvfrdt /t REG_DWORD /d 0 /f 2>&1 | Out-Null
-reg add "HKCU\Software\DownloadManager" /v radxcnt /t REG_DWORD /d 0 /f 2>&1 | Out-Null
-reg add "HKCU\Software\DownloadManager" /v LstCheck /t REG_DWORD /d 0 /f 2>&1 | Out-Null
-reg add "HKCU\Software\DownloadManager" /v LastCheckQU /t REG_DWORD /d 0 /f 2>&1 | Out-Null
-reg add "HKLM\SOFTWARE\Wow6432Node\Internet Download Manager" /v AdvIntDriverEnabled2 /t REG_DWORD /d 1 /f 2>&1 | Out-Null
-reg add "HKLM\SOFTWARE\Wow6432Node\Internet Download Manager" /v Registered /t REG_DWORD /d 1 /f 2>&1 | Out-Null
+reg add "HKCU\Software\DownloadManager" /v LName /t REG_SZ /d "" /f >nul 2>&1
+reg add "HKCU\Software\DownloadManager" /v Registered /t REG_DWORD /d 1 /f >nul 2>&1
+reg add "HKCU\Software\DownloadManager" /v tvfrdt /t REG_DWORD /d 0 /f >nul 2>&1
+reg add "HKCU\Software\DownloadManager" /v radxcnt /t REG_DWORD /d 0 /f >nul 2>&1
+reg add "HKCU\Software\DownloadManager" /v LstCheck /t REG_DWORD /d 0 /f >nul 2>&1
+reg add "HKCU\Software\DownloadManager" /v LastCheckQU /t REG_DWORD /d 0 /f >nul 2>&1
+reg add "HKLM\SOFTWARE\Wow6432Node\Internet Download Manager" /v AdvIntDriverEnabled2 /t REG_DWORD /d 1 /f 2>&1
+reg add "HKLM\SOFTWARE\Wow6432Node\Internet Download Manager" /v Registered /t REG_DWORD /d 1 /f >nul 2>&1
 
-echo   Registration applied.
+echo [OK] Registry values set
 echo.
 
-echo   ============================================================================
-echo   Done! Check IDM Help -> About
-echo   ============================================================================
+:: Verify
+reg query "HKCU\Software\DownloadManager" /v FName 2>&1 | findstr /i "FName"
+reg query "HKCU\Software\DownloadManager" /v Registered 2>&1 | findstr /i "Registered"
+reg query "HKLM\SOFTWARE\Wow6432Node\Internet Download Manager" /v AdvIntDriverEnabled2 2>&1 | findstr /i "AdvIntDriverEnabled2"
+
+echo.
+echo [SUCCESS] Registration applied!
+echo.
+echo Next steps:
+echo   1. Start IDM
+echo   2. Go to Help -> About
+echo   3. Should show "Registered" with no "Trial" label
+echo.
 pause
-exit /b 0
-
-:run_status
-echo [STATUS] IDM Activation Status
-echo.
-reg.exe query "HKCU\Software\DownloadManager" /v FName 2>&1 | findstr /i "FName"
-reg.exe query "HKCU\Software\DownloadManager" /v Registered 2>&1 | findstr /i "Registered"
-reg.exe query "HKLM\SOFTWARE\Wow6432Node\Internet Download Manager" /v AdvIntDriverEnabled2 2>&1 | findstr /i "AdvIntDriverEnabled2"
-echo.
-pause
-exit /b 0
-
-:usage
-echo Usage: %~nx0 [options]
-echo.
-echo   (no options)   Apply lifetime registration
-echo   /register        Lifetime registration
-echo   /reset           Unlock trial state
-echo   /status          Show current activation state
-echo   /help            Show this help
-echo.
 exit /b 0

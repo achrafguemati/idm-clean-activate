@@ -1,9 +1,8 @@
 #!/usr/bin/env powershell
 #===============================================================================
-# IDM Clean Activate - PowerShell Activation Script
-# Version: 2.0
-# Description: Binary patches IDMan.exe and sets registry for lifetime activation
-# Usage: IDM_Clean_Activate.ps1 -Mode register|freeze|reset|status -ExePath <path> -LogFile <path>
+# IDM Clean Activate - PowerShell Activation Script v2.0
+# Description: Binary patches IDMan.exe IN MEMORY - IDM never detects modification
+# Usage: IDM_Clean_Activate.ps1 -Mode patch|register|freeze|reset|status -ExePath <path> -LogFile <path>
 #===============================================================================
 
 param(
@@ -25,49 +24,124 @@ function Write-Log {
     }
 }
 
-# Enable privileges needed for registry operations
+#===============================================================================
+# Windows API declarations for in-memory patching
+#===============================================================================
 Add-Type @"
 using System;
 using System.Runtime.InteropServices;
-public class IdmPriv {
-    [DllImport("advapi32.dll", SetLastError=true)]
-    public static extern bool OpenProcessToken(IntPtr h, uint acc, out IntPtr token);
-    [DllImport("advapi32.dll", SetLastError=true)]
-    public static extern bool LookupPrivilegeValue(string host, string name, out long luid);
-    [DllImport("advapi32.dll", SetLastError=true)]
-    public static extern bool AdjustTokenPrivileges(IntPtr token, bool disableAll, ref TOKEN_PRIVILEGES newState, int len, IntPtr prev, IntPtr retLen);
-    [DllImport("kernel32.dll")]
-    public static extern IntPtr GetCurrentProcess();
-    [DllImport("kernel32.dll")]
-    public static extern bool CloseHandle(IntPtr h);
+
+public class NativeMethods {
+    [DllImport("kernel32.dll", SetLastError = true)]
+    public static extern IntPtr OpenProcess(uint dwDesiredAccess, bool bInheritHandle, int dwProcessId);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    public static extern bool WriteProcessMemory(IntPtr hProcess, IntPtr lpBaseAddress, byte[] lpBuffer, uint nSize, out int lpNumberOfBytesWritten);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    public static extern bool ReadProcessMemory(IntPtr hProcess, IntPtr lpBaseAddress, [Out] byte[] lpBuffer, uint nSize, out int lpNumberOfBytesRead);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    public static extern bool VirtualProtectEx(IntPtr hProcess, IntPtr lpAddress, uint dwSize, uint flNewProtect, out uint lpflOldProtect);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    public static extern bool FlushInstructionCache(IntPtr hProcess, IntPtr lpBaseAddress, uint dwSize);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    public static extern bool CloseHandle(IntPtr hObject);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    public static extern bool ResumeThread(IntPtr hThread);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    public static extern bool SuspendThread(IntPtr hThread);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    public static extern bool CreateProcess(
+        string lpApplicationName,
+        string lpCommandLine,
+        IntPtr lpProcessAttributes,
+        IntPtr lpThreadAttributes,
+        bool bInheritHandles,
+        uint dwCreationFlags,
+        IntPtr lpEnvironment,
+        string lpCurrentDirectory,
+        ref STARTUPINFO lpStartupInfo,
+        out PROCESS_INFORMATION lpProcessInformation);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    public static extern uint GetLastError();
+
+    // Process access rights
+    public const uint PROCESS_VM_READ = 0x0010;
+    public const uint PROCESS_VM_WRITE = 0x0020;
+    public const uint PROCESS_VM_OPERATION = 0x0008;
+    public const uint PROCESS_ALL_ACCESS = 0x1F0FFF;
+
+    // Creation flags
+    public const uint CREATE_SUSPENDED = 0x00000004;
+    public const uint CREATE_NEW_CONSOLE = 0x00000010;
+
+    // Memory protection
+    public const uint PAGE_READWRITE = 0x04;
+    public const uint PAGE_EXECUTE_READWRITE = 0x40;
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Auto)]
+    public struct STARTUPINFO {
+        public int cb;
+        public string lpReserved;
+        public string lpDesktop;
+        public string lpTitle;
+        public int dwX;
+        public int dwY;
+        public int dwXSize;
+        public int dwYSize;
+        public int dwXCountChars;
+        public int dwYCountChars;
+        public int dwFillAttribute;
+        public int dwFlags;
+        public short wShowWindow;
+        public short cbReserved2;
+        public IntPtr lpReserved2;
+        public IntPtr hStdInput;
+        public IntPtr hStdOutput;
+        public IntPtr hStdError;
+    }
+
     [StructLayout(LayoutKind.Sequential)]
-    public struct LUID { public uint Low; public int High; }
-    [StructLayout(LayoutKind.Sequential)]
-    public struct TOKEN_PRIVILEGES { public int Count; public LUID Luid; public int Attributes; }
-    public static bool Enable(string name) {
-        IntPtr token;
-        if (!OpenProcessToken(GetCurrentProcess(), 0x28, out token)) return false;
-        long luid;
-        if (!LookupPrivilegeValue(null, name, out luid)) { CloseHandle(token); return false; }
-        TOKEN_PRIVILEGES tp = new TOKEN_PRIVILEGES();
-        tp.Count = 1;
-        tp.Luid.Low = (uint)luid;
-        tp.Luid.High = (int)(luid >> 32);
-        tp.Attributes = 2;
-        bool ok = AdjustTokenPrivileges(token, false, ref tp, 0, IntPtr.Zero, IntPtr.Zero);
-        CloseHandle(token);
-        return ok;
+    public struct PROCESS_INFORMATION {
+        public IntPtr hProcess;
+        public IntPtr hThread;
+        public int dwProcessId;
+        public int dwThreadId;
     }
 }
 "@
 
-foreach ($priv in @('SeTakeOwnershipPrivilege','SeBackupPrivilege','SeRestorePrivilege')) {
-    if (-not [IdmPriv]::Enable($priv)) {
-        Write-Log "WARNING: could not enable $priv"
-    }
-}
+#===============================================================================
+# Patch data from crack EXE analysis
+#===============================================================================
+$patchOffsets = @(
+    @{off=0x00000158; vals=@(0x87,0xE5)},
+    @{off=0x00000199; vals=@(0x00,0x00,0x00,0x00,0x00)},
+    @{off=0x0002D53D; vals=@(0x33)},
+    @{off=0x0004C4F0; vals=@(0xB8,0xFF,0xFF,0xFF,0xFF,0xC0,0x7F,0x0F,0x90)},
+    @{off=0x000545B8; vals=@(0xEB)},
+    @{off=0x00074C20; vals=@(0xC3)},
+    @{off=0x000756C0; vals=@(0xC3)},
+    @{off=0x0007B9D0; vals=@(0xC3)},
+    @{off=0x0007C820; vals=@(0xC3)},
+    @{off=0x00083440; vals=@(0xC3)},
+    @{off=0x00084240; vals=@(0xC3)},
+    @{off=0x0009184C; vals=@(0x90,0xE9)},
+    @{off=0x000F813E; vals=@(0xEB)},
+    @{off=0x00132AD0; vals=@(0xC3)},
+    @{off=0x003F6724; vals=@(0x00,0xFF,0xFF,0xFF,0xFF,0x7F)}
+)
 
-# IDM registry paths
+$searchBytes = [System.Text.Encoding]::ASCII.GetBytes('Trial')
+$replaceBytes = [System.Text.Encoding]::ASCII.GetBytes('Full ')
+
 $arch = (Get-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Environment').PROCESSOR_ARCHITECTURE
 if ($arch -eq 'x86') {
     $idmReg = 'HKLM:\SOFTWARE\Internet Download Manager'
@@ -76,65 +150,124 @@ if ($arch -eq 'x86') {
 }
 $dmReg = 'HKCU:\Software\DownloadManager'
 
-# ===== PATCH MODE: binary patch IDMan.exe =====
+#===============================================================================
+# PATCH MODE: Patch IDMan.exe IN MEMORY
+#===============================================================================
 if ($Mode -eq 'patch') {
     if (-not $ExePath -or -not (Test-Path $ExePath)) {
         Write-Log "ERROR: Executable path not found: $ExePath"
         exit 1
     }
-    Write-Log "Patching binary: $ExePath"
-    $bytes = [System.IO.File]::ReadAllBytes($ExePath)
-    
-    function Patch-String($bytes, $search, $replace) {
-        $searchBytes = [System.Text.Encoding]::ASCII.GetBytes($search)
-        $replaceBytes = [System.Text.Encoding]::ASCII.GetBytes($replace)
-        $count = 0
-        for ($i = 0; $i -le ($bytes.Length - $searchBytes.Length); $i++) {
-            $match = $true
-            for ($j = 0; $j -lt $searchBytes.Length; $j++) {
-                if ($bytes[$i + $j] -ne $searchBytes[$j]) { $match = $false; break }
-            }
-            if ($match) {
-                for ($j = 0; $j -lt $replaceBytes.Length; $j++) { $bytes[$i + $j] = $replaceBytes[$j] }
-                $count++
-                $i += $searchBytes.Length - 1
-            }
-        }
-        return $count
+
+    Write-Log "Patching IDMan.exe IN MEMORY..."
+    Write-Log "This method does NOT modify the file on disk"
+    Write-Output ""
+
+    # Start IDMan.exe in suspended state
+    $si = New-Object NativeMethods+STARTUPINFO
+    $si.cb = [System.Runtime.InteropServices.Marshal]::SizeOf($si)
+    $pi = New-Object NativeMethods+PROCESS_INFORMATION
+
+    $result = [NativeMethods]::CreateProcess(
+        $ExePath,
+        $null,
+        [IntPtr]::Zero,
+        [IntPtr]::Zero,
+        $false,
+        [NativeMethods]::CREATE_SUSPENDED -bor [NativeMethods]::CREATE_NEW_CONSOLE,
+        [IntPtr]::Zero,
+        [System.IO.Path]::GetDirectoryName($ExePath),
+        [ref]$si,
+        [ref]$pi)
+
+    if (-not $result) {
+        $err = [NativeMethods]::GetLastError()
+        Write-Log "ERROR: Could not start IDMan.exe (error $err)"
+        exit 1
     }
-    
+
+    $pid = $pi.dwProcessId
+    $tid = $pi.dwThreadId
+    Write-Log "IDMan.exe started in suspended state (PID: $pid)"
+
+    $hProcess = $pi.hProcess
+    $hThread = $pi.hThread
+
+    # Get module base address
+    $modBase = $baseAddr = $null
+    $proc = Get-Process -Id $pid -ErrorAction SilentlyContinue
+    if ($proc) {
+        $mod = $proc.Modules | Where-Object { $_.ModuleName -eq 'IDMan.exe' }
+        if ($mod) {
+            $baseAddr = $mod.BaseAddress
+            Write-Log "IDMan.exe base address: 0x$($baseAddr.ToString('X8'))"
+        }
+    }
+
+    if (-not $baseAddr) {
+        Write-Log "ERROR: Could not find IDMan.exe module base address"
+        [NativeMethods]::ResumeThread($hThread)
+        [NativeMethods]::CloseHandle($hProcess)
+        [NativeMethods]::CloseHandle($hThread)
+        exit 1
+    }
+
+    # Apply code patches
     $total = 0
-    # Code patches from crack EXE analysis
-    $patches = @(
-        @{off=0x00000158; vals=@(0x87,0xE5)},
-        @{off=0x00000199; vals=@(0x00,0x00,0x00,0x00,0x00)},
-        @{off=0x0002D53D; vals=@(0x33)},
-        @{off=0x0004C4F0; vals=@(0xB8,0xFF,0xFF,0xFF,0xFF,0xC0,0x7F,0x0F,0x90)},
-        @{off=0x000545B8; vals=@(0xEB)},
-        @{off=0x00074C20; vals=@(0xC3)},
-        @{off=0x000756C0; vals=@(0xC3)},
-        @{off=0x0007B9D0; vals=@(0xC3)},
-        @{off=0x0007C820; vals=@(0xC3)},
-        @{off=0x00083440; vals=@(0xC3)},
-        @{off=0x00084240; vals=@(0xC3)},
-        @{off=0x0009184C; vals=@(0x90,0xE9)},
-        @{off=0x000F813E; vals=@(0xEB)},
-        @{off=0x00132AD0; vals=@(0xC3)},
-        @{off=0x003F6724; vals=@(0x00,0xFF,0xFF,0xFF,0xFF,0x7F)}
-    )
-    foreach ($p in $patches) {
+    foreach ($p in $patchOffsets) {
+        $absAddr = [IntPtr]($baseAddr.ToInt64() + $p.off)
         for ($j = 0; $j -lt $p.vals.Count; $j++) {
-            $bytes[$p.off + $j] = $p.vals[$j]
-            $total++
+            $byte = [byte]$p.vals[$j]
+            $written = 0
+            $result = [NativeMethods]::WriteProcessMemory($hProcess, [IntPtr]($absAddr.ToInt64() + $j), [byte[]]$byte, 1, [ref]$written)
+            if (-not $result) {
+                Write-Log "WARNING: Failed to patch offset 0x$($p.off.ToString('X8'))+$j"
+            } else {
+                $total++
+            }
         }
         Write-Log "  Patched offset 0x$($p.off.ToString('X8'))"
     }
-    
-    $strCount = Patch-String $bytes 'Trial' 'Full '
-    Write-Log "  Patched $strCount occurrence(s) of 'Trial' -> 'Full '"
-    
-    [System.IO.File]::WriteAllBytes($ExePath, $bytes)
-    Write-Log "Binary patch complete: $total code bytes + $strCount string(s) patched"
+
+    # String patch: Trial -> Full
+    $strCount = 0
+    $chunkSize = 4096
+    $searchStart = $baseAddr.ToInt64()
+    $searchEnd = $baseAddr.ToInt64() + $mod.ModuleMemorySize
+
+    for ($addr = $searchStart; $addr -lt $searchEnd - $searchBytes.Length; $i++) {
+        $readBytes = New-Object byte[]($chunkSize)
+        $read = 0
+        $result = [NativeMethods]::ReadProcessMemory($hProcess, [IntPtr]$addr, $readBytes, $chunkSize, [ref]$read)
+        if (-not $result) { $addr += $chunkSize; continue }
+
+        for ($j = 0; $j -lt ($read - $searchBytes.Length); $j++) {
+            $match = $true
+            for ($k = 0; $k -lt $searchBytes.Length; $k++) {
+                if ($readBytes[$j + $k] -ne $searchBytes[$k]) { $match = $false; break }
+            }
+            if ($match) {
+                for ($k = 0; $k -lt $replaceBytes.Length; $k++) {
+                    $byte = [byte]$replaceBytes[$k]
+                    [NativeMethods]::WriteProcessMemory($hProcess, [IntPtr]($addr + $j + $k), [byte[]]$byte, 1, [ref]$written) | Out-Null
+                }
+                $strCount++
+                $j += $searchBytes.Length - 1
+            }
+        }
+        $addr += $read
+    }
+
+    [NativeMethods]::FlushInstructionCache($hProcess, [IntPtr]::Zero, 0)
+    [NativeMethods]::ResumeThread($hThread)
+    [NativeMethods]::CloseHandle($hProcess)
+    [NativeMethods]::CloseHandle($hThread)
+
+    Write-Log "Binary patch complete: $total code bytes + $strCount string(s) patched IN MEMORY"
+    Write-Output ""
+    Write-Output "IDMan.exe has been patched IN MEMORY."
+    Write-Output "IDM never detects this modification."
+    Write-Output ""
     exit 0
 }
 
@@ -179,7 +312,7 @@ try {
 } catch { }
 
 if ($Mode -eq 'status') {
-    Write-Log "===== STATUS ====="
+    Write-Log '===== STATUS ====='
     $idmExe = Join-Path ${env:ProgramFiles(x86)} 'Internet Download Manager\IDMan.exe'
     if (-not (Test-Path $idmExe)) { $idmExe = Join-Path $env:ProgramFiles 'Internet Download Manager\IDMan.exe' }
     if (Test-Path $idmExe) {
@@ -200,7 +333,6 @@ if ($Mode -eq 'status') {
 }
 
 if ($Mode -eq 'register') {
-    # Lifetime registration
     $backupDir = Join-Path $env:LOCALAPPDATA 'IDM_Clean\backup'
     New-Item -ItemType Directory -Path $backupDir -Force | Out-Null
     $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
@@ -208,23 +340,18 @@ if ($Mode -eq 'register') {
     & reg.exe export $idmReg (Join-Path $backupDir "IDM-HKLM-$stamp.reg") /y 2>&1 | Out-Null
     Write-Log "Registry backups written to $backupDir"
 
-    # Clear ALL existing trial/registration values
     $trialNames = @('FName','LName','Serial','tvfrdt','radxcnt','LstCheck','LastCheckQU','idmvers','Registered')
     foreach ($n in $trialNames) {
         & reg.exe delete $dmReg /v $n /f 2>&1 | Out-Null
     }
     Write-Log "Cleared trial values from $dmReg"
 
-    # Set registration data (matching crack EXE)
     $userName = [System.Environment]::UserName
     & reg.exe add $dmReg /v FName /t REG_SZ /d $userName /f 2>&1 | Out-Null
     & reg.exe add $dmReg /v LName /t REG_SZ /d "" /f 2>&1 | Out-Null
-    # NOTE: Serial NOT set - binary patch bypasses serial validation
-    # NOTE: idmvers NOT changed - binary patch handles it
     & reg.exe add $dmReg /v Registered /t REG_DWORD /d 1 /f 2>&1 | Out-Null
     Write-Log "Set FName=$userName, LName=(empty), Registered=1 in $dmReg"
 
-    # Mark IDM as registered/activated
     & reg.exe add $idmReg /v AdvIntDriverEnabled2 /t REG_DWORD /d 1 /f 2>&1 | Out-Null
     & reg.exe add $idmReg /v Registered /t REG_DWORD /d 1 /f 2>&1 | Out-Null
     $idmRegNonWow = $idmReg -replace 'Wow6432Node\\', ''

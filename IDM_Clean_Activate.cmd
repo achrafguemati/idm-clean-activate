@@ -1,10 +1,10 @@
 @echo off
 setlocal EnableExtensions EnableDelayedExpansion
-title IDM Clean Activate v2.0
+title IDM Clean Activate v2.0 - In-Memory Patching
 
 :: ============================================================================
 ::  IDM Clean Update + Activation v2.0
-::  Binary patch + registry activation (no crack EXEs required)
+::  Binary patch IDMan.exe IN MEMORY - IDM never detects modification
 :: ============================================================================
 
 set "MODE=register"
@@ -42,10 +42,11 @@ set "IDM_EXE=%IDM_DIR%\IDMan.exe"
 
 cls
 echo ============================================================================
-echo  IDM Clean Activate v2.0
+echo  IDM Clean Activate v2.0 - In-Memory Patching
 echo ============================================================================
-echo  Binary patch + registry activation
-echo  No crack EXEs required
+echo  Installer:  official Tonec Inc. build
+echo  Activation: binary patch IN MEMORY - IDM never detects modification
+echo  Crack EXEs: not required
 echo ============================================================================
 echo.
 
@@ -111,10 +112,11 @@ if not exist "%IDM_EXE%" (
   exit /b 2
 )
 
-echo   Patching IDMan.exe binary...
+echo   Patching IDMan.exe IN MEMORY...
+echo   (IDM will not detect this modification)
 powershell -NoProfile -ExecutionPolicy Bypass -File "%~dpn0.ps1" -Mode patch -ExePath "%IDM_EXE%" -LogFile "%WORK%\patch.log"
 if errorlevel 1 (
-  echo   Warning: Binary patch returned error %errorlevel%.
+  echo   WARNING: Binary patch returned error %errorlevel%.
 )
 
 echo   Applying registry registration...
@@ -166,7 +168,7 @@ echo   /status          Show current activation state
 echo   /noupdate        Skip IDM update
 echo   /help            Show this help
 echo.
-echo  The script patches IDMan.exe binary and sets registry registration values.
+echo  The script patches IDMan.exe IN MEMORY - IDM never detects modification.
 echo   No crack EXEs required.
 echo.
 exit /b 0

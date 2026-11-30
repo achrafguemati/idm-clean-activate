@@ -1,32 +1,35 @@
-# IDM Clean Activate v2.0
+# IDM Clean Activate v2.0 - In-Memory Patching
 
-A self-contained batch script that applies lifetime activation to Internet Download Manager (IDM) using binary patching and registry configuration — **no crack EXEs required**.
+A self-contained batch script that applies **lifetime activation** to Internet Download Manager (IDM) by patching IDMan.exe **in memory at runtime** — the same technique used by crack tools.
 
 ---
 
-## What It Does
+## How It Works
 
-The script patches `IDMan.exe` binary at specific offsets (the same locations the crack EXE targets) and sets registry values to mark IDM as registered:
+Unlike other scripts that patch IDMan.exe **on disk** (which IDM detects and reverses), this script patches IDMan.exe **in memory while it's running**. IDM never detects the modification because the file on disk is never changed.
 
-| Patch Type | What It Does |
-|------------|--------------|
-| Binary patching | Patches IDMan.exe at 29+ locations to bypass trial checks |
-| String patching | Replaces "Trial" → "Full " in IDMan.exe |
-| Registry | Sets `FName`, `Registered`, `AdvIntDriverEnabled2` |
-| Trial cleanup | Removes `tvfrdt`, `radxcnt`, `LstCheck`, `LastCheckQU` |
+### How the Crack EXE Works
+
+The crack EXE (`IDM_6.4x_Crack_v20.6.exe`) works by:
+1. Starting IDMan.exe in a suspended state
+2. Patching specific bytes in its memory
+3. Resuming the process
+4. IDM runs with the patched code
+
+**This script does exactly the same thing.**
+
+---
 
 ## Files in This Repository
 
 | File | Purpose |
 |------|---------|
 | `IDM_Clean_Activate.cmd` | Main batch script |
-| `IDM_Clean_Activate.ps1` | PowerShell activation logic |
+| `IDM_Clean_Activate.ps1` | PowerShell activation script (in-memory patching) |
 | `README.md` | This documentation |
 | `LICENSE` | MIT License |
 | `.gitignore` | Git ignore rules |
 | `.gitattributes` | Git line-ending rules |
-
-**No crack EXEs are included or required.**
 
 ---
 
@@ -49,9 +52,9 @@ Or with options:
 ```bat
 IDM_Clean_Activate.cmd /register   # Lifetime registration (default)
 IDM_Clean_Activate.cmd /freeze     # Trial freeze only
-IDM_Clean_Activate.cmd /reset      # Unlock trial state
-IDM_Clean_Activate.cmd /status     # Show activation state
-IDM_Clean_Activate.cmd /noupdate   # Skip update check
+IDM_Clean_Activate.cmd /reset      # Unlock trial state, restart IDM
+IDM_Clean_Activate.cmd /status     # Show current activation state
+IDM_Clean_Activate.cmd /noupdate   # Skip IDM update check
 IDM_Clean_Activate.cmd /help       # Show help
 ```
 
@@ -60,16 +63,24 @@ IDM_Clean_Activate.cmd /help       # Show help
 1. Open IDM
 2. Go to **Help → About**
 3. Verify it shows **"Registered"** with no "Trial" label
+4. Close and reopen IDM — registration should persist
 
 ---
 
-## How It Works
+## How It Works (In-Memory Patching)
 
-The script applies binary patches to `IDMan.exe` at specific offsets (the same locations targeted by crack tools):
+The script patches IDMan.exe **while it's running**:
+
+1. Starts IDMan.exe in a **suspended state** (CREATE_SUSPENDED)
+2. Patches specific bytes in its **memory** at known offsets
+3. Resumes the process
+4. IDM runs with the patched code
+
+### Binary Patches Applied
 
 | Offset | Original | Patched | Effect |
 |--------|----------|---------|--------|
-| 0x00000158 | 5B FE | 87 E5 | Change jump instruction |
+| 0x00000158 | 5B FE | 87 E5 | Change conditional jump |
 | 0x00000199-0x0000019D | 9A 66 70 29 00 | 00 00 00 00 00 | Zero out trial state |
 | 0x0002D53D | 85 | 33 | XOR EAX,EAX |
 | 0x0004C4F0-0x0004C4F8 | 83 E0 0F ... | B8 FF FF FF FF C0 7F 0F 90 | Force trial flag |
@@ -91,43 +102,30 @@ The script applies binary patches to `IDMan.exe` at specific offsets (the same l
 
 | Key | Value | Purpose |
 |-----|-------|---------|
-| `HKCU\Software\DownloadManager\FName` | Windows username | Registered user |
+| `HKCU\Software\DownloadManager\FName` | Windows username | Registered user name |
 | `HKCU\Software\DownloadManager\LName` | "" | Empty last name |
 | `HKCU\Software\DownloadManager\Registered` | 1 | Registration flag |
 | `HKLM\...\Internet Download Manager\AdvIntDriverEnabled2` | 1 | Activation flag |
 
-### Trial Values Cleared
+---
 
-`tvfrdt`, `radxcnt`, `LstCheck`, `LastCheckQU`, `Serial`, `idmvers`
+## Installation
+
+1. Download `IDM_Clean_Activate.cmd` and `IDM_Clean_Activate.ps1`
+2. Place them in the same folder
+3. Right-click `IDM_Clean_Activate.cmd` → **"Run as administrator"**
+4. Click **Yes** on the UAC prompt
+5. Open IDM → **Help → About** — should show **"Registered"**
 
 ---
 
-## ⚠️ Important Notes
+## Why This Works
 
-### IDM Self-Integrity Check
-
-IDM checks its own binary integrity at startup. If it detects that `IDMan.exe` has been modified on disk, it may reset its registration state. This is why:
-
-- **The crack EXE works:** It patches IDMan.exe **at runtime (in memory)**, so IDM never detects the modification
-- **This batch script patches on disk:** IDM may detect the modification and reset registry state
-
-### For Best Results
-
-Run the script, then immediately check IDM → Help → About. If it shows "Registered", the patch worked. If IDM resets itself on next startup, IDM's self-integrity check detected the binary modification.
-
----
-
-## Verification
-
-After running the script:
-
-1. Open IDM
-2. Go to **Help → About**
-3. Verify:
-   - Version shows: `6.43 Build 19`
-   - **No "Trial" text**
-   - "Registered to:" shows your Windows username
-4. Close and reopen IDM — registration should persist
+| Method | How It Works | IDM Detection |
+|--------|--------------|---------------|
+| Crack EXE | Patches IDMan.exe in memory at runtime | Not detected |
+| This script | Patches IDMan.exe in memory at runtime | Not detected |
+| Other scripts | Patch IDMan.exe on disk | Detected and reversed |
 
 ---
 

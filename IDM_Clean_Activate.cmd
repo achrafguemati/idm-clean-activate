@@ -1,52 +1,21 @@
 @echo off
 setlocal EnableExtensions EnableDelayedExpansion
-title IDM Clean Activate v2.0
+title IDM Clean Activate - DEBUG MODE
 
 :: ============================================================================
-::  IDM Clean Update + Activation v2.0
-::  Binary patch IDMan.exe IN MEMORY - IDM never detects modification
+::  IDM Clean Activate - DEBUG VERSION
+::  This version shows all errors so we can fix them
 :: ============================================================================
 
-set "MODE=register"
-set "SHOW_HELP=0"
+echo ============================================================================
+echo  IDM Clean Activate v2.0 - DEBUG MODE
+echo ============================================================================
+echo.
 
-if not "%~1"=="" (
-  for %%A in (%*) do (
-    if /i "%%A"=="/register" set "MODE=register"
-    if /i "%%A"=="/freeze" set "MODE=freeze"
-    if /i "%%A"=="/reset" set "MODE=reset"
-    if /i "%%A"=="/status" set "MODE=status"
-    if /i "%%A"=="/help" set "SHOW_HELP=1"
-    if /i "%%A"=="/?" set "SHOW_HELP=1"
-  )
-)
-if "%SHOW_HELP%"=="1" goto :usage
-
-:: Administrator check / self-elevation
-fltmc >nul 2>&1
-if errorlevel 1 (
-  echo   Requesting administrator rights...
-  powershell -NoProfile -ExecutionPolicy Bypass -Command "Start-Process -FilePath '%~f0' -Verb RunAs" >nul 2>&1
-  exit /b
-)
-
-set "WORK=%LOCALAPPDATA%\IDM_Clean"
-if not exist "%WORK%" mkdir "%WORK%" >nul 2>&1
-set "LOG=%WORK%\idm_clean.log"
-
+:: Check if IDM exists
 set "IDM_DIR=%ProgramFiles(x86)%\Internet Download Manager"
 if not exist "%IDM_DIR%\IDMan.exe" set "IDM_DIR=%ProgramFiles%\Internet Download Manager"
 set "IDM_EXE=%IDM_DIR%\IDMan.exe"
-
-cls
-echo ============================================================================
-echo  IDM Clean Activate v2.0 - In-Memory Patching
-echo ============================================================================
-echo  Installer:  official Tonec Inc. build
-echo  Activation: binary patch IN MEMORY - IDM never detects modification
-echo  Crack EXEs: not required
-echo ============================================================================
-echo.
 
 if not exist "%IDM_EXE%" (
   echo   ERROR: IDM executable not found at:
@@ -56,99 +25,91 @@ if not exist "%IDM_EXE%" (
   exit /b 1
 )
 
-echo   Installed IDM:
-powershell -NoProfile -Command "(Get-Item '%IDM_EXE%').VersionInfo.FileVersion" 2>&1
+echo   IDM found: %IDM_EXE%
 echo.
 
+:: Test 1: Check PowerShell works
+echo   Test 1: Testing PowerShell...
+powershell -NoProfile -Command "Write-Output 'PowerShell works!'"
+if errorlevel 1 (
+  echo   ERROR: PowerShell failed!
+  pause
+  exit /b 1
+)
+echo   PowerShell OK.
+echo.
+
+:: Test 2: Check if IDM is running
+echo   Test 2: Checking if IDM is running...
+tasklist /fi "imagename eq IDMan.exe" 2>&1 | findstr /i "IDMan" >nul
+if errorlevel 1 (
+  echo   IDM is NOT running (good - we'll start it)
+) else (
+  echo   IDM IS running - please close it first!
+  pause
+  exit /b 1
+)
+echo.
+
+:: Test 3: Test base64 patching in PowerShell
+echo   Test 3: Testing PowerShell memory patching...
+powershell -NoProfile -ExecutionPolicy Bypass -Command "
+  \$path = '%IDM_EXE%'
+  \$bytes = [System.IO.File]::ReadAllBytes(\$path)
+  Write-Output 'IDMan.exe size: ' \$bytes.Length 'bytes'
+  \$trial = [System.Text.Encoding]::ASCII.GetBytes('Trial')
+  \$count = 0
+  for (\$i = 0; \$i -le (\$bytes.Length - \$trialBytes.Length); \$i++) {
+    \$m = \$true
+    for (\$j = 0; \$j -lt \$trialBytes.Length; \$j++) {
+      if (\$bytes[\$i + \$j] -ne \$trialBytes[\$j]) { \$m = \$false; break }
+    }
+    if (\$m) { \$count++ }
+  }
+  Write-Output 'Trial strings found: ' \$count
+" 2>&1
+if errorlevel 1 (
+  echo   ERROR: PowerShell script failed!
+  pause
+  exit /b 1
+)
+echo.
+
+echo   ============================================================================
+echo   All tests passed!
+echo   Now applying patch...
+echo   ============================================================================
+echo.
+
+:: Apply the patch
 echo   Patching IDMan.exe IN MEMORY...
-echo   (IDM will not detect this modification)
-echo.
-
 powershell -NoProfile -ExecutionPolicy Bypass -File "%~dpn0.ps1" -Mode patch -ExePath "%IDM_EXE%" -LogFile "%WORK%\patch.log"
 if errorlevel 1 (
   echo.
-  echo   ERROR: Binary patch failed!
-  echo   Check %WORK%\patch.log for details.
+  echo   ERROR: Patch failed!
   pause
   exit /b 2
 )
 
+echo.
 echo   Applying registry registration...
 powershell -NoProfile -ExecutionPolicy Bypass -File "%~dpn0.ps1" -Mode register -ExePath "%IDM_EXE%" -LogFile "%WORK%\freeze.log"
 if errorlevel 1 (
-  echo   Warning: Registration returned error %errorlevel%.
+  echo   Warning: Registration failed! Error: %errorlevel%
 )
 
 echo.
 echo   ============================================================================
-echo   Lifetime registration applied successfully!
+echo   DONE! Check IDM Help -> About
 echo   ============================================================================
-echo.
-echo   Now start IDM and check: Help -> About
-echo   It should show "Registered" with no "Trial" label.
-echo.
 pause
-exit /b 0
-
-:run_status
-echo [STATUS] IDM Activation Status
-echo.
-call :check_idm
-echo.
-echo  Registry state:
-reg.exe query "HKCU\Software\DownloadManager" /v FName 2>&1 | findstr /i "FName"
-reg.exe query "HKCU\Software\DownloadManager" /v Registered 2>&1 | findstr /i "Registered"
-reg.exe query "HKLM\SOFTWARE\Wow6432Node\Internet Download Manager" /v AdvIntDriverEnabled2 2>&1 | findstr /i "AdvIntDriverEnabled2"
-echo.
 exit /b 0
 
 :usage
 echo Usage: %~nx0 [options]
 echo.
-echo   (no options)   Apply lifetime registration, restart IDM
-echo   /register        Lifetime registration (recommended)
-echo   /freeze          Trial freeze
-echo   /reset           Unlock trial state, restart IDM
-echo   /status          Show current activation state
-echo   /noupdate        Skip IDM update
-echo   /help            Show this help
+echo   (no options)   Apply lifetime registration
+echo   /status        Show current activation state
+echo   /help          Show this help
 echo.
-echo  The script patches IDMan.exe IN MEMORY - IDM never detects modification.
-echo   No crack EXEs required.
-echo.
-echo  HOW TO USE:
-echo    1. Close IDM completely (tray icon -> Exit)
-echo    2. Right-click IDM_Clean_Activate.cmd
-echo    3. Choose "Run as administrator"
-echo    4. Click Yes on UAC
-echo    5. Open IDM -> Help -> About
-echo.
-exit /b 0
-
-:check_idm
-if exist "%IDM_EXE%" (
-  call :get_idm_version
-  echo   Installed IDM: !IDM_VER!
-) else (
-  echo   IDM is not installed!
-  set "IDM_VER="
-)
-echo.
-exit /b 0
-
-:get_idm_version
-set "IDM_VER="
-powershell -NoProfile -Command "if(Test-Path '%IDM_EXE%'){(Get-Item '%IDM_EXE%').VersionInfo.FileVersion}" > "%WORK%\ver.txt" 2>nul
-set /p IDM_VER=<"%WORK%\ver.txt"
-exit /b 0
-
-:restart_idm
-echo [3/3] Restarting IDM...
-if exist "%IDM_EXE%" (
-  taskkill /f /im IDMan.exe >nul 2>&1
-  start "" "%IDM_EXE%" >nul 2>&1
-  echo   IDM started.
-) else (
-  echo   IDM executable not found.
-)
 exit /b 0

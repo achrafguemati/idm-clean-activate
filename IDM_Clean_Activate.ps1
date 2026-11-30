@@ -158,26 +158,21 @@ if ($Mode -eq 'patch') {
     $si.cb = [System.Runtime.InteropServices.Marshal]::SizeOf($si)
     $pi = New-Object NativeMethods+PROCESS_INFORMATION
 
-    try {
-        $result = [NativeMethods]::CreateProcess(
-            $ExePath,
-            $null,
-            [IntPtr]::Zero,
-            [IntPtr]::Zero,
-            $false,
-            [NativeMethods]::CREATE_SUSPENDED -bor [NativeMethods]::CREATE_NEW_CONSOLE,
-            [IntPtr]::Zero,
-            [System.IO.Path]::GetDirectoryName($ExePath),
-            [ref]$si,
-            [ref]$pi)
+    $result = [NativeMethods]::CreateProcess(
+        $ExePath,
+        $null,
+        [IntPtr]::Zero,
+        [IntPtr]::Zero,
+        $false,
+        [NativeMethods]::CREATE_SUSPENDED -bor [NativeMethods]::CREATE_NEW_CONSOLE,
+        [IntPtr]::Zero,
+        [System.IO.Path]::GetDirectoryName($ExePath),
+        [ref]$si,
+        [ref]$pi)
 
-        if (-not $result) {
-            $err = [NativeMethods]::GetLastError()
-            Write-Log "ERROR: Could not start IDMan.exe (error $err)"
-            exit 1
-        }
-    } catch {
-        Write-Log "ERROR: Failed to start IDM: $($_.Exception.Message)"
+    if (-not $result) {
+        $err = [NativeMethods]::GetLastError()
+        Write-Log "ERROR: Could not start IDMan.exe (error $err)"
         exit 1
     }
 
@@ -349,8 +344,6 @@ if ($Mode -eq 'register') {
     $userName = [System.Environment]::UserName
     & reg.exe add $dmReg /v FName /t REG_SZ /d $userName /f 2>&1 | Out-Null
     & reg.exe add $dmReg /v LName /t REG_SZ /d "" /f 2>&1 | Out-Null
-    # NOTE: Serial NOT set - binary patch bypasses serial validation
-    # NOTE: idmvers NOT changed - binary patch handles it
     & reg.exe add $dmReg /v Registered /t REG_DWORD /d 1 /f 2>&1 | Out-Null
     Write-Log "Set FName=$userName, LName=(empty), Registered=1 in $dmReg"
 

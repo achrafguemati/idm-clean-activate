@@ -1,8 +1,40 @@
-# Local downloads and logs
-*.exe
-*.log
-h.md
+# IDM Clean Activate - .gitignore
 
 # Windows
 Thumbs.db
-desktop.ini
+ehthumbs.db
+Desktop.ini
+$RECYCLE.BIN/
+
+# Logs
+*.log
+*.log.*
+!*.md
+
+# Local IDM Clean data
+IDM_Clean/
+*.log
+
+# Temporary files
+*.tmp
+*.temp
+*.bak
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+
+# Build artifacts
+*.exe
+*.zip
+*.dll
+*.sys
+
+# Environment
+.env
+.env.local

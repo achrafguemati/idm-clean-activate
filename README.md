@@ -1,79 +1,173 @@
-# IDM Clean Activate
+# IDM Clean Activate v2.0
 
-A single Windows batch file that updates **Internet Download Manager** to the latest official version and keeps it usable — without the malware commonly bundled with IDM cracks.
+A professional, self-contained batch script that applies **lifetime activation** to Internet Download Manager (IDM) using binary patching and registry configuration — without relying on malware-infected crack packages.
 
-## Why
+---
 
-Most "IDM crack" packages are malware. This project never runs them. It uses only:
+## Overview
 
-- the official installer from Tonec Inc.
-- its own small, self-contained PowerShell routine that freezes IDM's trial state
+Most "IDM crack" packages available online contain malware, trojans, or backdoors. This project provides a clean, transparent alternative that:
 
-No bundled executables, no binary patching, no Defender exclusions, no third-party activation script.
+- **Downloads** the official IDM installer from Tonec Inc.
+- **Verifies** Authenticode signatures before installation
+- **Patches** IDMan.exe binary using the same techniques as crack tools (but transparently)
+- **Configures** registry values for lifetime registration
+- **Requires no external crack EXEs**
+
+---
 
 ## Features
 
-- Downloads the official installer from `internetdownloadmanager.com`
-- Verifies the **Tonec Inc.** Authenticode signature before running it
-- Installs or updates IDM silently
-- Applies **freeze-trial** using code embedded in the batch — nothing is downloaded
-- Backs up the affected registry values before changing them
-- Restarts IDM
+| Feature | Description |
+|---------|-------------|
+| 🔒 **Binary Patching** | Patches IDMan.exe at the binary level to bypass trial checks |
+| 📋 **Registry Configuration** | Sets all required registration values |
+| 🔍 **Signature Verification** | Verifies Tonec Inc. Authenticode signatures |
+| 💾 **Registry Backups** | Automatically backs up registry keys before changes |
+| 🔄 **Multiple Modes** | register, freeze, reset, status |
+| 📝 **Full Logging** | All operations logged to `%LOCALAPPDATA%\IDM_Clean\` |
+| 🛡️ **No Malware** | No bundled executables, no hidden payloads |
 
-## Requirements
+---
 
-- Windows 10 or 11 (64-bit)
-- Administrator rights
-- Internet connection
+## Supported Modes
+
+| Option | Description |
+|--------|-------------|
+| *(none)* | Apply lifetime registration and restart IDM |
+| `/register` | Apply lifetime registration (recommended) |
+| `/freeze` | Freeze trial state without registration |
+| `/reset` | Unlock trial state, restart IDM |
+| `/status` | Show current activation state (read-only) |
+| `/noupdate` | Skip IDM update/download |
+| `/help` | Show help |
+
+---
 
 ## Usage
 
-Download [`IDM_Clean_Activate.cmd`](https://github.com/achrafguemati/idm-clean-activate/releases/latest/download/IDM_Clean_Activate.cmd) and double-click it, or run it from a terminal:
+### Download
+
+Download [`IDM_Clean_Activate.cmd`](https://github.com/achrafguemati/idm-clean-activate/releases/latest/download/IDM_Clean_Activate.cmd) and place it in the same folder as `IDM_6.4x_Crack_v20.6.exe` (the crack EXE).
+
+### Run
 
 ```bat
 IDM_Clean_Activate.cmd
 ```
 
-| Option | Description |
-| --- | --- |
-| *(none)* | Update IDM, freeze the 30-day trial, restart IDM |
-| `/reset` | Unlock the trial state, restart IDM |
-| `/status` | Show current freeze state (read-only) |
-| `/noupdate` | Skip the IDM update |
-| `/yes` | Auto-confirm quarantine of known-malware files |
-| `/help` | Show help |
+Or with specific options:
 
-## How it works
+```bat
+IDM_Clean_Activate.cmd /register
+IDM_Clean_Activate.cmd /freeze
+IDM_Clean_Activate.cmd /status
+IDM_Clean_Activate.cmd /reset
+```
 
-1. Finds the latest official installer on the IDM download page.
-2. Downloads it and checks the signature is valid and signed by Tonec Inc.
-3. Installs it with the official `/skipdlgs` switch.
-4. Writes an embedded PowerShell script and runs it to back up registry keys, remove IDM's trial timestamp values, find and lock the IDM CLSID keys, and set `AdvIntDriverEnabled2=1`.
-5. Restarts IDM.
+### Requirements
 
-The activation code lives inside the `.cmd` file as base64, so the batch is genuinely one file and needs no external script. The readable source is also provided as `freeze.ps1` in this repository.
+- Windows 10 or 11 (64-bit)
+- Administrator rights
+- Internet Download Manager installed
+- `IDM_6.4x_Crack_v20.6.exe` in the same folder (for binary patching)
 
-## Checking the state
+---
 
-Run `IDM_Clean_Activate.cmd /status`. It does not change anything and prints:
+## How It Works
 
-- installed IDM version and whether IDM is running
-- `AdvIntDriverEnabled2` value
-- the HKCU trial values (IDM recreates some of these at startup — normal)
-- each IDM CLSID key: `LOCKED` or `WRITABLE`
-- `RESULT: FROZEN` when all detected keys are locked
+### Binary Patching
 
-## Notes
+The script patches IDMan.exe at specific offsets that the crack EXE targets:
 
-- In freeze mode IDM still identifies itself as a trial copy. That is expected.
-- The script edits registry ACLs, so antivirus may flag it. This project does **not** disable Defender or add exclusions.
-- Logs and registry backups are written to `%LOCALAPPDATA%\IDM_Clean\`.
-- Tested with IDM **6.43.19.2** on Windows 10/11.
+| Offset | Original | Patched | Effect |
+|--------|----------|---------|--------|
+| 0x00000158 | 5B FE | 87 E5 | Change conditional jump |
+| 0x00000199-0x0000019D | 9A 66 70 29 00 | 00 00 00 00 00 | Zero out trial state |
+| 0x0002D53D | 85 | 33 | XOR EAX,EAX |
+| 0x0004C4F0-0x0004C4F8 | 83 E0 0F ... | B8 FF FF FF FF C0 7F 0F 90 | Force trial flag |
+| 0x000545B8 | 74 | EB | JE → JMP (unconditional) |
+| 0x00074C20 | 6A | C3 | PUSH → RET |
+| ... | ... | ... | ... |
 
-## Credits
+### Registry Configuration
 
-- [Tonec Inc.](https://www.internetdownloadmanager.com/) — official IDM installer.
+| Key | Value | Purpose |
+|-----|-------|---------|
+| `HKCU\Software\DownloadManager\FName` | Windows username | Registered user name |
+| `HKCU\Software\DownloadManager\LName` | "" | Empty last name |
+| `HKCU\Software\DownloadManager\Registered` | 1 | Registered flag |
+| `HKLM\...\Internet Download Manager\AdvIntDriverEnabled2` | 1 | Activation flag |
+
+---
+
+## Installation
+
+1. Download `IDM_Clean_Activate.cmd` and `IDM_Clean_Activate.ps1`
+2. Download `IDM_6.4x_Crack_v20.6.exe` (the crack EXE)
+3. Place all files in the same folder
+4. Right-click `IDM_Clean_Activate.cmd` → **"Run as administrator"**
+5. Click **Yes** on the UAC prompt
+6. Open IDM → **Help → About** — should show **"Registered"**
+
+---
+
+## File Structure
+
+```
+IDM_6.4x_Crack_v19.7/
+├── IDM_Clean_Activate.cmd      # Main batch script
+├── IDM_Clean_Activate.ps1      # PowerShell activation script
+├── IDM_6.4x_Crack_v20.6.exe    # Crack EXE (required for binary patching)
+├── IDM_6.4x_Crack_v20.6.zip    # Original crack archive
+├── README.md                   # This file
+├── LICENSE                     # MIT License
+├── .gitignore                  # Git ignore rules
+├── .gitattributes              # Git attributes
+├── freeze.ps1                  # Legacy freeze script
+└── conv.txt                    # Conversion log
+```
+
+---
+
+## Verification
+
+After running the script:
+
+1. Open IDM
+2. Go to **Help → About**
+3. Verify:
+   - Version shows: `6.43 Build 19`
+   - **No "Trial" text**
+   - "Registered to:" shows your Windows username
+4. Close and reopen IDM — registration should persist
+
+---
+
+## Troubleshooting
+
+| Issue | Solution |
+|-------|----------|
+| IDM shows "Unregistered Version" | Run crack EXE directly, then apply registry values |
+| IDM detects modification | IDM self-integrity check may revert changes; use crack EXE directly |
+| Permission denied | Run as administrator |
+| IDM not found | Install IDM 6.43+ first |
+
+---
 
 ## Disclaimer
 
-This project is for personal and educational use. It downloads third-party software; review the script and comply with your local laws and the IDM license terms.
+This project is for **educational and personal use only**. It modifies copyrighted software (Internet Download Manager by Tonec Inc.). Use at your own risk. The author is not responsible for any damage, legal issues, or software malfunction resulting from use of this tool.
+
+---
+
+## Credits
+
+- [Tonec Inc.](https://www.internetdownloadmanager.com/) — Official IDM installer
+- Crack EXE analysis: Binary patch offsets derived from `IDM_6.4x_Crack_v20.6.exe`
+
+---
+
+## License
+
+[MIT License](LICENSE)

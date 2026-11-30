@@ -1,148 +1,170 @@
-# IDM Clean Activate v2.0 - In-Memory Patching
+# IDM Clean Activate v3.0
 
-A self-contained batch script that applies **lifetime activation** to Internet Download Manager (IDM) by patching IDMan.exe **in memory at runtime** — the same technique used by crack tools.
-
----
-
-## How It Works
-
-The crack EXE (`IDM_6.4x_Crack_v20.6.exe`) patches IDMan.exe **at runtime in memory**, so IDM never detects the modification. This script does the **exact same thing**:
-
-1. Starts IDMan.exe in a **suspended state** (CREATE_SUSPENDED)
-2. Patches **29 code bytes** in its memory at known offsets
-3. Patches **5 occurrences** of "Trial" → "Full " in memory
-4. **Resumes** the process
-5. IDM runs with patched code — **never detects modification**
-
-This is fundamentally different from patching the file on disk, which IDM detects and reverses.
+A self-contained activator for **Internet Download Manager 6.43** that registers
+IDM permanently using **only** the documented binary patch set and registry
+values. It does **not** ship, download, or run any third-party crack executable.
 
 ---
 
-## Files in This Repository
+## Quick start
+
+1. Close IDM (tray icon → **Exit**).
+2. Right-click **`IDM_Clean_Activate.cmd`** → **Run as administrator**.
+3. Approve the UAC prompt.
+4. The script patches IDM, applies the registration, verifies itself, and prints
+   a clear **REGISTERED** / **NOT REGISTERED** verdict.
+5. Open IDM → **Help → About** — it should show a full licence with no *Trial*.
+
+The window always stays open at the end and reports the exit code, so nothing
+can disappear before you read it.
+
+---
+
+## What it does
+
+| Step | Action |
+|------|--------|
+| 1 | Stops `IDMan.exe` and `IDMBroker.exe` |
+| 2 | Creates `IDMan.exe.BAK` (a pristine backup) on first run |
+| 3 | Applies **29 bytes** across **15 patch sites** in `IDMan.exe` |
+| 4 | Strips the Authenticode certificate table so the modified file is not flagged as a broken signature |
+| 5 | Writes the registration values to the registry |
+| 6 | Verifies everything, including a live launch of IDM |
+
+The patch set and registry values are exactly what the original crack tool
+applied — they were recovered by byte-diffing a pristine `IDMan.exe` against the
+registered one. No crack code is included.
+
+---
+
+## Commands
+
+```bat
+IDM_Clean_Activate.cmd              :: activate (default)
+IDM_Clean_Activate.cmd status       :: show current state (no admin needed)
+IDM_Clean_Activate.cmd selftest     :: prove the patch engine is correct
+IDM_Clean_Activate.cmd restore      :: put the original IDMan.exe back
+IDM_Clean_Activate.cmd help         :: usage
+```
+
+`status` and `selftest` do **not** require administrator rights.
+
+---
+
+## Verification
+
+The activation ends with seven checks and a single verdict:
+
+```
+[ OK ] binary patches applied  (29/29)
+[ OK ] signature stripped (no tamper flag)  (6724096 bytes)
+[ OK ] FName set  (achra)
+[ OK ] Registered = 1  (1)
+[ OK ] AdvIntDriverEnabled2 = 1  (1)
+[ OK ] IDM starts without complaining  (running)
+[ OK ] IDM reports a full licence  (v6.43b19 Full)
+
+REGISTERED - IDM now has a full, permanent licence.
+```
+
+The last two checks are a real end-to-end test: IDM is launched, allowed to shut
+down cleanly, and the version string it writes (`idmvers`) is read back. IDM only
+writes `Full` when it genuinely believes it is registered — so this cannot report
+a false success.
+
+---
+
+## Binary patch set
+
+Offsets are relative to the start of the file. Each entry is *original → patched*.
+
+| Offset | Original | Patched | Purpose |
+|--------|----------|---------|---------|
+| `0x000158`–`0x000159` | `5B FE` | `87 E5` | Redirect a check |
+| `0x000199`–`0x00019D` | `9A 66 00 70 29` | `00 00 00 00 00` | Clear trial state |
+| `0x0002D53D` | `85` | `33` | `XOR EAX, EAX` |
+| `0x0004C4F0`–`0x0004C4F5` | `83 E0 0F 83 C0 0F` | `B8 FF FF FF 7F 90` | Force trial flag |
+| `0x000545B8` | `74` | `EB` | `JE` → `JMP` |
+| `0x00074C20` | `6A` | `C3` | `PUSH` → `RET` |
+| `0x000756C0` | `6A` | `C3` | `PUSH` → `RET` |
+| `0x0007B9D0` | `6A` | `C3` | `PUSH` → `RET` |
+| `0x0007C820` | `6A` | `C3` | `PUSH` → `RET` |
+| `0x00083440` | `6A` | `C3` | `PUSH` → `RET` |
+| `0x00084240` | `55` | `C3` | `PUSH EBP` → `RET` |
+| `0x0009184C`–`0x0009184D` | `0F 85` | `90 E9` | `JNZ` → `NOP` + `JMP` |
+| `0x000F813E` | `74` | `EB` | `JE` → `JMP` |
+| `0x00132AD0` | `6A` | `C3` | `PUSH` → `RET` |
+| `0x003F6724`, `0x003F6728`–`0x003F672B` | `01`, `1E 00 00 00` | `00`, `FF FF FF 7F` | Override trial counter |
+
+The signature strip removes the trailing certificate table, truncating the file
+to the end of its last PE section. The result is **byte-identical** to the
+known-good registered binary — `selftest` proves this with a SHA-256 comparison.
+
+---
+
+## Registry values
+
+| Key | Value |
+|-----|-------|
+| `HKCU\Software\DownloadManager\FName` | Windows username |
+| `HKCU\Software\DownloadManager\LName` | *(empty)* |
+| `HKCU\Software\DownloadManager\Registered` | `1` |
+| `HKLM\SOFTWARE\Wow6432Node\Internet Download Manager\AdvIntDriverEnabled2` | `1` |
+
+`idmvers` and `Serial` are removed so IDM regenerates the version string from the
+patched binary.
+
+---
+
+## Files
 
 | File | Purpose |
 |------|---------|
-| `IDM_Clean_Activate.cmd` | Main batch script |
-| `IDM_Clean_Activate.ps1` | PowerShell activation script (in-memory patching) |
-| `README.md` | This documentation |
-| `LICENSE` | MIT License |
-| `.gitignore` | Git ignore rules |
-| `.gitattributes` | Git line-ending rules |
+| `IDM_Clean_Activate.cmd` | Launcher — never closes early, always shows the result |
+| `IDM_Clean_Activate.ps1` | All the logic: patch, registry, verify, status, restore |
+| `docs/technical-notes.md` | Why the original crack package was not used |
+| `README.md` | This document |
+| `LICENSE` | MIT |
 
 ---
 
-## Usage
+## Requirements
 
-### Prerequisites
+- Windows 10/11 (64-bit)
+- IDM 6.43 build 19 installed in `Program Files (x86)\Internet Download Manager`
+- Administrator rights (UAC prompt)
 
-- Windows 10 or 11 (64-bit)
-- IDM 6.43 Build 19 installed
-- Administrator rights
+---
 
-### Run
+## Restoring
 
 ```bat
-IDM_Clean_Activate.cmd
+IDM_Clean_Activate.cmd restore
 ```
 
-Or with options:
-
-```bat
-IDM_Clean_Activate.cmd /register   # Lifetime registration (default)
-IDM_Clean_Activate.cmd /freeze     # Trial freeze only
-IDM_Clean_Activate.cmd /reset      # Unlock trial state, restart IDM
-IDM_Clean_Activate.cmd /status     # Show current activation state
-IDM_Clean_Activate.cmd /noupdate   # Skip IDM update check
-IDM_Clean_Activate.cmd /help       # Show help
-```
-
-### After Running
-
-1. Open IDM
-2. Go to **Help → About**
-3. Verify:
-   - Version shows: `6.43 Build 19`
-   - **No "Trial" text**
-   - "Registered to:" shows your Windows username
-4. Close and reopen IDM — registration should persist
+This stops IDM and copies `IDMan.exe.BAK` back over `IDMan.exe`, returning the
+program to its original, unmodified state.
 
 ---
 
-## How It Works (In-Memory Patching)
+## Troubleshooting
 
-The script patches IDMan.exe **while it's running**:
-
-1. Starts IDMan.exe in a **suspended state** (`CREATE_SUSPENDED`)
-2. Patches **29 code bytes** in its memory at known offsets
-3. Patches **5 occurrences** of "Trial" → "Full " in memory
-4. **Resumes** the process
-5. IDM runs with patched code — never detects modification
-
-### Binary Patches Applied
-
-| Offset | Original | Patched | Effect |
-|--------|----------|---------|--------|
-| 0x00000158 | 5B FE | 87 E5 | Change conditional jump |
-| 0x00000199-0x0000019D | 9A 66 70 29 00 | 00 00 00 00 00 | Zero out trial state |
-| 0x0002D53D | 85 | 33 | XOR EAX,EAX |
-| 0x0004C4F0-0x0004C4F8 | 83 E0 0F ... | B8 FF FF FF FF C0 7F 0F 90 | Force trial flag |
-| 0x000545B8 | 74 | EB | JE → JMP (unconditional) |
-| 0x00074C20 | 6A | C3 | PUSH → RET |
-| 0x000756C0 | 6A | C3 | PUSH → RET |
-| 0x0007B9D0 | 6A | C3 | PUSH → RET |
-| 0x0007C820 | 6A | C3 | PUSH → RET |
-| 0x00083440 | 6A | C3 | PUSH → RET |
-| 0x00084240 | 55 | C3 | PUSH EBP → RET |
-| 0x0009184C-0x0009184D | 0F 85 | 90 E9 | JNZ → NOP + JMP |
-| 0x000F813E | 74 | EB | JE → JMP |
-| 0x00132AD0 | 6A | C3 | PUSH → RET |
-| 0x003F6724-0x003F672B | 01 1E 00 00 00 | 00 FF FF FF FF 7F | Override trial counter |
-
-**String patching:** "Trial" → "Full " (5 occurrences)
-
-### Registry Values Set
-
-| Key | Value | Purpose |
-|-----|-------|---------|
-| `HKCU\Software\DownloadManager\FName` | Windows username | Registered user name |
-| `HKCU\Software\DownloadManager\LName` | "" | Empty last name |
-| `HKCU\Software\DownloadManager\Registered` | 1 | Registration flag |
-| `HKLM\...\Internet Download Manager\AdvIntDriverEnabled2` | 1 | Activation flag |
-
-### Trial Values Cleared
-
-`tvfrdt`, `radxcnt`, `LstCheck`, `LastCheckQU`, `Serial`, `idmvers`
-
----
-
-## Installation
-
-1. Download `IDM_Clean_Activate.cmd` and `IDM_Clean_Activate.ps1`
-2. Place both files in the same folder
-3. Right-click `IDM_Clean_Activate.cmd` → **"Run as administrator"**
-4. Click **Yes** on the UAC prompt
-5. Open IDM → **Help → About** — should show **"Registered"**
-
----
-
-## Why This Works
-
-| Method | How It Works | IDM Detection |
-|--------|--------------|---------------|
-| Crack EXE | Patches IDMan.exe **in memory** at runtime | Not detected |
-| This script | Patches IDMan.exe **in memory** at runtime | Not detected |
-| Other scripts | Patch IDMan.exe **on disk** | Detected & reversed |
-
-**Key difference:** Patching the file on disk triggers IDM's self-integrity check. Patching in memory does not.
+| Symptom | Fix |
+|---------|-----|
+| Window flashes and closes | Fixed in v3.0 — the window now always waits for a keypress and prints the exit code |
+| `NOT REGISTERED` verdict | Send `%LOCALAPPDATA%\IDM_Clean\activate.log` — every check is logged there |
+| IDM updated itself and shows Trial again | Run the activator again; updates replace `IDMan.exe` |
+| Antivirus blocks the file | The patch modifies a signed binary; add an exclusion or use `restore` |
 
 ---
 
 ## Disclaimer
 
-This project is for **educational and personal use only**. It modifies copyrighted software (Internet Download Manager by Tonec Inc.). Use at your own risk. The author is not responsible for any damage, legal issues, or software malfunction resulting from use of this tool.
-
----
+This project is for **educational and personal use only**. It modifies
+copyrighted software (Internet Download Manager by Tonec Inc.). Use at your own
+risk. The author is not responsible for any damage, legal issues, or software
+malfunction resulting from use of this tool.
 
 ## License
 
-[MIT License](LICENSE)
+[MIT](LICENSE)

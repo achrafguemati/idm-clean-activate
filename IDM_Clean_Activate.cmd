@@ -1,77 +1,53 @@
 @echo off
-setlocal EnableExtensions EnableDelayedExpansion
-title IDM Clean Activate - Simple Version
+setlocal EnableExtensions
+title IDM Clean Activate v3.0
 
-:: ============================================================================
-::  IDM Clean Activate - Simple Working Version
-:: ============================================================================
+:: ===========================================================================
+::  IDM Clean Activate v3.0
+::  Self-contained IDM lifetime activation (no third-party crack executable).
+::
+::  Usage:
+::    IDM_Clean_Activate.cmd              activate (default)
+::    IDM_Clean_Activate.cmd status       show current state
+::    IDM_Clean_Activate.cmd restore      restore the original IDMan.exe
+::    IDM_Clean_Activate.cmd selftest     validate the patch engine
+:: ===========================================================================
 
-echo ============================================================================
-echo  IDM Clean Activate - Simple Version
-echo ============================================================================
-echo.
+set "SCRIPT_DIR=%~dp0"
+set "PS1=%SCRIPT_DIR%IDM_Clean_Activate.ps1"
 
-:: Check admin rights
-net session >nul 2>&1
-if %errorlevel% neq 0 (
-    echo ERROR: This script requires Administrator rights!
-    echo Right-click this file and select "Run as administrator"
-    pause
-    exit /b 1
+if not exist "%PS1%" (
+    echo.
+    echo   ERROR: IDM_Clean_Activate.ps1 is missing.
+    echo   Expected at: %PS1%
+    echo.
+    goto :hold
 )
 
-echo [OK] Running as Administrator
-echo.
-
-:: Find IDM
-set "IDM_DIR=%ProgramFiles(x86)%\Internet Download Manager"
-if not exist "%IDM_DIR%\IDMan.exe" set "IDM_DIR=%ProgramFiles%\Internet Download Manager"
-set "IDM_EXE=%IDM_DIR%\IDMan.exe"
-
-if not exist "%IDM_EXE%" (
-    echo ERROR: IDM not found!
-    echo Checked: %IDM_DIR%
-    pause
-    exit /b 1
+where powershell >nul 2>&1
+if errorlevel 1 (
+    echo.
+    echo   ERROR: Windows PowerShell was not found.
+    echo.
+    goto :hold
 )
 
-echo [OK] IDM found: %IDM_EXE%
-echo.
-
-:: Close IDM if running
-taskkill /f /im IDMan.exe >nul 2>&1
-taskkill /f /im IDMBroker.exe >nul 2>&1
-echo [OK] IDM processes closed
-echo.
-
-:: Apply registry
-echo Applying registry registration...
-
-reg add "HKCU\Software\DownloadManager" /v FName /t REG_SZ /d "%USERNAME%" /f >nul 2>&1
-reg add "HKCU\Software\DownloadManager" /v LName /t REG_SZ /d "" /f >nul 2>&1
-reg add "HKCU\Software\DownloadManager" /v Registered /t REG_DWORD /d 1 /f >nul 2>&1
-reg add "HKCU\Software\DownloadManager" /v tvfrdt /t REG_DWORD /d 0 /f >nul 2>&1
-reg add "HKCU\Software\DownloadManager" /v radxcnt /t REG_DWORD /d 0 /f >nul 2>&1
-reg add "HKCU\Software\DownloadManager" /v LstCheck /t REG_DWORD /d 0 /f >nul 2>&1
-reg add "HKCU\Software\DownloadManager" /v LastCheckQU /t REG_DWORD /d 0 /f >nul 2>&1
-reg add "HKLM\SOFTWARE\Wow6432Node\Internet Download Manager" /v AdvIntDriverEnabled2 /t REG_DWORD /d 1 /f 2>&1
-reg add "HKLM\SOFTWARE\Wow6432Node\Internet Download Manager" /v Registered /t REG_DWORD /d 1 /f >nul 2>&1
-
-echo [OK] Registry values set
-echo.
-
-:: Verify
-reg query "HKCU\Software\DownloadManager" /v FName 2>&1 | findstr /i "FName"
-reg query "HKCU\Software\DownloadManager" /v Registered 2>&1 | findstr /i "Registered"
-reg query "HKLM\SOFTWARE\Wow6432Node\Internet Download Manager" /v AdvIntDriverEnabled2 2>&1 | findstr /i "AdvIntDriverEnabled2"
+powershell -NoProfile -ExecutionPolicy Bypass -File "%PS1%" %*
+set "RC=%ERRORLEVEL%"
 
 echo.
-echo [SUCCESS] Registration applied!
+if not "%RC%"=="0" (
+    echo   ------------------------------------------------------------
+    echo    Finished with errors ^(exit code %RC%^).
+    echo   ------------------------------------------------------------
+) else (
+    echo   ------------------------------------------------------------
+    echo    Finished successfully.
+    echo   ------------------------------------------------------------
+)
+
+:hold
 echo.
-echo Next steps:
-echo   1. Start IDM
-echo   2. Go to Help -> About
-echo   3. Should show "Registered" with no "Trial" label
-echo.
-pause
-exit /b 0
+echo   Press any key to close this window...
+pause >nul
+endlocal & exit /b %RC%

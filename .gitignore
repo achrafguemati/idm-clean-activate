@@ -14,6 +14,7 @@ $RECYCLE.BIN/
 # Local IDM Clean data
 IDM_Clean/
 *.log
+conv.txt
 
 # Temporary files
 *.tmp

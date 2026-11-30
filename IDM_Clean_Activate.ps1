@@ -1,235 +1,467 @@
-#!/usr/bin/env powershell
-#===============================================================================
-# IDM Clean Activate - PowerShell Activation Script v2.1
-# Patches IDMan.exe IN MEMORY - same technique as crack EXE
-#===============================================================================
+<#
+    IDM Clean Activate v3.0
+    ---------------------------------------------------------------------------
+    Registers Internet Download Manager for life using ONLY the documented
+    binary patch set + registry values. No third-party crack executable.
 
+    Modes:
+      activate  (default)  Patch IDMan.exe, apply registry, verify.
+      status               Show current state (no admin needed).
+      restore              Put the original IDMan.exe.BAK back.
+      selftest             Prove the patch engine reproduces the known-good file.
+      help                 Show usage.
+#>
+[CmdletBinding()]
 param(
-    [Parameter(Mandatory=$true)]
-    [ValidateSet('freeze','register','reset','status','patch')]
-    [string]$Mode,
-    [string]$LogFile,
-    [string]$ExePath
+    [ValidateSet('activate', 'status', 'restore', 'selftest', 'help')]
+    [string]$Mode = 'activate',
+    [switch]$Elevated
 )
 
-$ErrorActionPreference = 'SilentlyContinue'
+$ErrorActionPreference = 'Continue'
 
-function Write-Log {
-    param([string]$Message)
-    $line = "[{0}] {1}" -f (Get-Date -Format "yyyy-MM-dd HH:mm:ss"), $Message
-    Write-Output $line
-    if ($LogFile) {
-        try { Add-Content -Path $LogFile -Value $line -Encoding ASCII -ErrorAction SilentlyContinue } catch { }
+# --------------------------------------------------------------------------
+# Logging
+# --------------------------------------------------------------------------
+$WorkDir = Join-Path $env:LOCALAPPDATA 'IDM_Clean'
+if (-not (Test-Path $WorkDir)) { New-Item -ItemType Directory -Path $WorkDir -Force | Out-Null }
+$LogFile = Join-Path $WorkDir 'activate.log'
+
+function Say {
+    param([string]$Text = '', [string]$Color = 'Gray')
+    Write-Host $Text -ForegroundColor $Color
+    try { Add-Content -Path $LogFile -Value $Text -Encoding UTF8 -ErrorAction SilentlyContinue } catch { }
+}
+
+function Fail {
+    param([string]$Text)
+    Say ''
+    Say ('  [FAILED] ' + $Text) 'Red'
+    Say ('  Log: ' + $LogFile) 'DarkGray'
+}
+
+# --------------------------------------------------------------------------
+# Constants
+# --------------------------------------------------------------------------
+$script:IDMDir = $null
+$script:Candidates = @()
+if (${env:ProgramFiles(x86)}) { $script:Candidates += (Join-Path ${env:ProgramFiles(x86)} 'Internet Download Manager') }
+if ($env:ProgramFiles) { $script:Candidates += (Join-Path $env:ProgramFiles 'Internet Download Manager') }
+foreach ($candidate in $script:Candidates) {
+    if (Test-Path (Join-Path $candidate 'IDMan.exe')) {
+        $script:IDMDir = $candidate
+        break
+    }
+}
+$script:IDMExe = if ($script:IDMDir) { Join-Path $script:IDMDir 'IDMan.exe' } else { $null }
+$script:IDMBak = if ($script:IDMDir) { Join-Path $script:IDMDir 'IDMan.exe.BAK' } else { $null }
+
+$script:HkcuIdm = 'HKCU:\Software\DownloadManager'
+$script:HklmIdm = 'HKLM:\SOFTWARE\Wow6432Node\Internet Download Manager'
+
+# offset -> @(original, patched). Ground truth extracted by byte-diffing the
+# pristine IDMan.exe.BAK against the known-good registered IDMan.exe.
+$script:Patches = @(
+    @{ Off = 0x000158; Orig = 0x5B; New = 0x87 },
+    @{ Off = 0x000159; Orig = 0xFE; New = 0xE5 },
+    @{ Off = 0x000199; Orig = 0x9A; New = 0x00 },
+    @{ Off = 0x00019A; Orig = 0x66; New = 0x00 },
+    @{ Off = 0x00019C; Orig = 0x70; New = 0x00 },
+    @{ Off = 0x00019D; Orig = 0x29; New = 0x00 },
+    @{ Off = 0x0002D53D; Orig = 0x85; New = 0x33 },
+    @{ Off = 0x0004C4F0; Orig = 0x83; New = 0xB8 },
+    @{ Off = 0x0004C4F1; Orig = 0xE0; New = 0xFF },
+    @{ Off = 0x0004C4F2; Orig = 0x0F; New = 0xFF },
+    @{ Off = 0x0004C4F3; Orig = 0x83; New = 0xFF },
+    @{ Off = 0x0004C4F4; Orig = 0xC0; New = 0x7F },
+    @{ Off = 0x0004C4F5; Orig = 0x0F; New = 0x90 },
+    @{ Off = 0x000545B8; Orig = 0x74; New = 0xEB },
+    @{ Off = 0x00074C20; Orig = 0x6A; New = 0xC3 },
+    @{ Off = 0x000756C0; Orig = 0x6A; New = 0xC3 },
+    @{ Off = 0x0007B9D0; Orig = 0x6A; New = 0xC3 },
+    @{ Off = 0x0007C820; Orig = 0x6A; New = 0xC3 },
+    @{ Off = 0x00083440; Orig = 0x6A; New = 0xC3 },
+    @{ Off = 0x00084240; Orig = 0x55; New = 0xC3 },
+    @{ Off = 0x0009184C; Orig = 0x0F; New = 0x90 },
+    @{ Off = 0x0009184D; Orig = 0x85; New = 0xE9 },
+    @{ Off = 0x000F813E; Orig = 0x74; New = 0xEB },
+    @{ Off = 0x00132AD0; Orig = 0x6A; New = 0xC3 },
+    @{ Off = 0x003F6724; Orig = 0x01; New = 0x00 },
+    @{ Off = 0x003F6728; Orig = 0x1E; New = 0xFF },
+    @{ Off = 0x003F6729; Orig = 0x00; New = 0xFF },
+    @{ Off = 0x003F672A; Orig = 0x00; New = 0xFF },
+    @{ Off = 0x003F672B; Orig = 0x00; New = 0x7F }
+)
+
+# --------------------------------------------------------------------------
+# Helpers
+# --------------------------------------------------------------------------
+function Test-Admin {
+    $id = [Security.Principal.WindowsIdentity]::GetCurrent()
+    (New-Object Security.Principal.WindowsPrincipal($id)).IsInRole(
+        [Security.Principal.WindowsBuiltInRole]::Administrator)
+}
+
+function Get-EndOfSections {
+    param([byte[]]$Bytes)
+    $peOff = [BitConverter]::ToInt32($Bytes, 0x3C)
+    $numSec = [BitConverter]::ToUInt16($Bytes, $peOff + 6)
+    $optSize = [BitConverter]::ToUInt16($Bytes, $peOff + 20)
+    $secOff = $peOff + 24 + $optSize
+    $end = 0
+    for ($i = 0; $i -lt $numSec; $i++) {
+        $o = $secOff + ($i * 40)
+        $e = [int64][BitConverter]::ToUInt32($Bytes, $o + 20) +
+             [int64][BitConverter]::ToUInt32($Bytes, $o + 16)
+        if ($e -gt $end) { $end = $e }
+    }
+    return [int]$end
+}
+
+function Get-Sha256 {
+    param([byte[]]$Bytes)
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try { return ([BitConverter]::ToString($sha.ComputeHash($Bytes))).Replace('-', '') }
+    finally { $sha.Dispose() }
+}
+
+function Stop-Idm {
+    foreach ($name in @('IDMan', 'IDMBroker')) {
+        Get-Process -Name $name -ErrorAction SilentlyContinue |
+            Stop-Process -Force -ErrorAction SilentlyContinue
+    }
+    Start-Sleep -Milliseconds 600
+}
+
+function Set-RegString {
+    param([string]$Path, [string]$Name, [string]$Value)
+    try {
+        if (-not (Test-Path $Path)) { New-Item -Path $Path -Force -ErrorAction Stop | Out-Null }
+        New-ItemProperty -Path $Path -Name $Name -Value $Value -PropertyType String -Force -ErrorAction Stop | Out-Null
+    }
+    catch { Say ('        warning: could not write ' + $Path + '\' + $Name) 'Yellow' }
+}
+
+function Set-RegDword {
+    param([string]$Path, [string]$Name, [int]$Value)
+    try {
+        if (-not (Test-Path $Path)) { New-Item -Path $Path -Force -ErrorAction Stop | Out-Null }
+        New-ItemProperty -Path $Path -Name $Name -Value $Value -PropertyType DWord -Force -ErrorAction Stop | Out-Null
+    }
+    catch { Say ('        warning: could not write ' + $Path + '\' + $Name) 'Yellow' }
+}
+
+function Get-RegValue {
+    param([string]$Path, [string]$Name)
+    if (-not (Test-Path $Path)) { return $null }
+    $p = Get-ItemProperty -Path $Path -Name $Name -ErrorAction SilentlyContinue
+    if ($null -eq $p) { return $null }
+    return $p.$Name
+}
+
+# Applies the patch table + strips the Authenticode certificate table.
+# Returns a small report object.
+function Invoke-PatchBytes {
+    param([byte[]]$Bytes)
+
+    $already = 0; $changed = 0; $unexpected = 0
+    foreach ($p in $script:Patches) {
+        $cur = $Bytes[$p.Off]
+        if ($cur -eq $p.New) { $already++; continue }
+        if ($cur -ne $p.Orig) { $unexpected++ }
+        $Bytes[$p.Off] = [byte]$p.New
+        $changed++
+    }
+
+    $end = Get-EndOfSections $Bytes
+    $truncated = $false
+    if ($end -gt 0 -and $Bytes.Length -gt $end) {
+        $trimmed = New-Object byte[] $end
+        [Array]::Copy($Bytes, $trimmed, $end)
+        $Bytes = $trimmed
+        $truncated = $true
+    }
+
+    [pscustomobject]@{
+        Bytes      = $Bytes
+        Already    = $already
+        Changed    = $changed
+        Unexpected = $unexpected
+        Truncated  = $truncated
+        End        = $end
     }
 }
 
-# Windows API for memory patching
-Add-Type @"
-using System;
-using System.Runtime.InteropServices;
-
-public class NativeMethods {
-    [DllImport("kernel32.dll", SetLastError = true)]
-    public static extern IntPtr OpenProcess(uint dwDesiredAccess, bool bInheritHandle, int dwProcessId);
-    
-    [DllImport("kernel32.dll", SetLastError = true)]
-    public static extern bool WriteProcessMemory(IntPtr hProcess, IntPtr lpBaseAddress, byte[] lpBuffer, uint nSize, out int lpNumberOfBytesWritten);
-    
-    [DllImport("kernel32.dll", SetLastError = true)]
-    public static extern bool ReadProcessMemory(IntPtr hProcess, IntPtr lpBaseAddress, [Out] byte[] lpBuffer, uint nSize, out int lpNumberOfBytesRead);
-    
-    [DllImport("kernel32.dll", SetLastError = true)]
-    public static extern bool FlushInstructionCache(IntPtr hProcess, IntPtr lpBaseAddress, uint dwSize);
-    
-    [DllImport("kernel32.dll", SetLastError = true)]
-    public static extern bool CloseHandle(IntPtr hObject);
-
-    public const uint PROCESS_ALL_ACCESS = 0x1F0FFF;
-    public const uint CREATE_SUSPENDED = 0x00000004;
-    public const uint CREATE_NEW_CONSOLE = 0x00000010;
-
-    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Auto)]
-    public struct STARTUPINFO {
-        public int cb;
-        public string lpReserved;
-        public string lpDesktop;
-        public string lpTitle;
-        public int dwX;
-        public int dwY;
-        public int dwXSize;
-        public int dwYSize;
-        public int dwXCountChars;
-        public int dwYCountChars;
-        public int dwFillAttribute;
-        public int dwFlags;
-        public short wShowWindow;
-        public short cbReserved2;
-        public IntPtr lpReserved2;
-        public IntPtr hStdInput;
-        public IntPtr hStdOutput;
-        public IntPtr hStdError;
+function Write-BytesToFile {
+    param([string]$Path, [byte[]]$Bytes)
+    $item = Get-Item -LiteralPath $Path -ErrorAction SilentlyContinue
+    if ($item -and ($item.Attributes -band [IO.FileAttributes]::ReadOnly)) {
+        $item.Attributes = $item.Attributes -bxor [IO.FileAttributes]::ReadOnly
     }
-
-    [StructLayout(LayoutKind.Sequential)]
-    public struct PROCESS_INFORMATION {
-        public IntPtr hProcess;
-        public IntPtr hThread;
-        public int dwProcessId;
-        public int dwThreadId;
+    $fs = [IO.File]::Open($Path, [IO.FileMode]::Create, [IO.FileAccess]::Write, [IO.FileShare]::None)
+    try {
+        $fs.Write($Bytes, 0, $Bytes.Length)
+        $fs.Flush($true)
     }
+    finally { $fs.Dispose() }
 }
-"@
 
-# Patch data - from crack EXE analysis
-$patchOffsets = @(
-    @{off=0x00000158; vals=@(0x87,0xE5)},
-    @{off=0x00000199; vals=@(0x00,0x00,0x00,0x00,0x00)},
-    @{off=0x0002D53D; vals=@(0x33)},
-    @{off=0x0004C4F0; vals=@(0xB8,0xFF,0xFF,0xFF,0xFF,0xC0,0x7F,0x0F,0x90)},
-    @{off=0x000545B8; vals=@(0xEB)},
-    @{off=0x00074C20; vals=@(0xC3)},
-    @{off=0x000756C0; vals=@(0xC3)},
-    @{off=0x0007B9D0; vals=@(0xC3)},
-    @{off=0x0007C820; vals=@(0xC3)},
-    @{off=0x00083440; vals=@(0xC3)},
-    @{off=0x00084240; vals=@(0xC3)},
-    @{off=0x0009184C; vals=@(0x90,0xE9)},
-    @{off=0x000F813E; vals=@(0xEB)},
-    @{off=0x00132AD0; vals=@(0xC3)},
-    @{off=0x003F6724; vals=@(0x00,0xFF,0xFF,0xFF,0xFF,0x7F)}
-)
+# --------------------------------------------------------------------------
+# Elevation
+# --------------------------------------------------------------------------
+$NeedsAdmin = $Mode -in @('activate', 'restore')
 
-if ($Mode -eq 'patch') {
-    if (-not $ExePath -or -not (Test-Path $ExePath)) {
-        Write-Log "ERROR: Executable not found: $ExePath"
+if ($NeedsAdmin -and -not (Test-Admin) -and -not $Elevated) {
+    Say 'Requesting administrator rights (UAC prompt)...' 'Yellow'
+    try {
+        Remove-Item $LogFile -ErrorAction SilentlyContinue
+        $argList = @(
+            '-NoProfile', '-ExecutionPolicy', 'Bypass',
+            '-File', ('"' + $PSCommandPath + '"'),
+            '-Mode', $Mode, '-Elevated'
+        )
+        $proc = Start-Process -FilePath 'powershell.exe' -ArgumentList $argList `
+            -Verb RunAs -Wait -PassThru -ErrorAction Stop
+        if (Test-Path $LogFile) {
+            Say ''
+            Get-Content -LiteralPath $LogFile | ForEach-Object { Write-Host $_ }
+        }
+        exit $proc.ExitCode
+    }
+    catch {
+        Fail 'Administrator rights were not granted (UAC cancelled).'
         exit 1
     }
+}
 
-    Write-Log "Patching IDMan.exe IN MEMORY: $ExePath"
+# --------------------------------------------------------------------------
+# Banner
+# --------------------------------------------------------------------------
+if ($Mode -ne 'status') {
+    Say ''
+    Say '  ============================================================' 'Cyan'
+    Say '   IDM Clean Activate v3.0' 'Cyan'
+    Say '  ============================================================' 'Cyan'
+    Say ''
+}
 
-    # Start IDMan.exe in suspended state
-    $si = New-Object NativeMethods+STARTUPINFO
-    $si.cb = [System.Runtime.InteropServices.Marshal]::SizeOf($si)
-    $pi = New-Object NativeMethods+PROCESS_INFORMATION
+# --------------------------------------------------------------------------
+# Modes
+# --------------------------------------------------------------------------
+switch ($Mode) {
 
-    try {
-        $result = [NativeMethods]::CreateProcess(
-            $ExePath,
-            $null,
-            [IntPtr]::Zero,
-            [IntPtr]::Zero,
-            $false,
-            [NativeMethods]::CREATE_SUSPENDED -bor [NativeMethods]::CREATE_NEW_CONSOLE,
-            [IntPtr]::Zero,
-            [System.IO.Path]::GetDirectoryName($ExePath),
-            [ref]$si,
-            [ref]$pi)
+    'help' {
+        Say 'Usage: IDM_Clean_Activate.cmd [-Mode activate|status|restore|selftest]' 'White'
+        Say ''
+        Say '  activate   Patch IDMan.exe + registry, then verify (default)' 'Gray'
+        Say '  status     Show current registration state' 'Gray'
+        Say '  restore    Restore IDMan.exe from IDMan.exe.BAK' 'Gray'
+        Say '  selftest   Check the patch engine against the known-good binary' 'Gray'
+        exit 0
+    }
 
-        if (-not $result) {
-            $err = [NativeMethods]::GetLastError()
-            Write-Log "ERROR: StartProcess failed (error $err)"
+    'status' {
+        if (-not $script:IDMExe -or -not (Test-Path $script:IDMExe)) {
+            Fail 'Internet Download Manager was not found.'
             exit 1
         }
-    } catch {
-        Write-Log "ERROR: StartProcess exception: $($_.Exception.Message)"
-        exit 1
-    }
+        $bytes = [IO.File]::ReadAllBytes($script:IDMExe)
+        $end = Get-EndOfSections $bytes
+        $patched = 0
+        foreach ($p in $script:Patches) { if ($bytes[$p.Off] -eq $p.New) { $patched++ } }
+        $sig = (Get-AuthenticodeSignature -LiteralPath $script:IDMExe).Status
 
-    $hProcess = $pi.hProcess
-    $hThread = $pi.hThread
-    Write-Log "IDMan.exe started suspended (PID: $($pi.dwProcessId))"
-
-    # Get base address
-    try {
-        $proc = Get-Process -Id $pid -ErrorAction Stop
-    } catch {
-        Write-Log "ERROR: Process not found"
-        [NativeMethods]::ResumeThread($hThread)
-        [NativeMethods]::CloseHandle($hProcess)
-        [NativeMethods]::CloseHandle($hThread)
-        exit 1
-    }
-
-    $mod = $proc.Modules | Where-Object { $_.ModuleName -eq 'IDMan.exe' }
-    if (-not $mod) {
-        Write-Log "ERROR: IDMan.exe module not found"
-        [NativeMethods]::ResumeThread($hThread)
-        [NativeMethods]::CloseHandle($hProcess)
-        [NativeMethods]::CloseHandle($hThread)
-        exit 1
-    }
-
-    $baseAddr = $mod.BaseAddress
-    Write-Log "Base address: 0x$($baseAddr.ToString('X8'))"
-
-    # Apply patches
-    $total = 0
-    foreach ($p in $patchOffsets) {
-        $addr = [IntPtr]($baseAddr.ToInt64() + $p.off)
-        for ($j = 0; $j -lt $p.vals.Count; $j++) {
-            $b = [byte]$p.vals[$j]
-            $written = 0
-            $result = [NativeMethods]::WriteProcessMemory($hProcess, [IntPtr]($absAddr.ToInt64() + $j), [byte[]]$byte, 1, [ref]$written)
-            if ($result) { $total++ } else { Write-Log "  WARNING: offset 0x$($p.off.ToString('X8'))+$j failed" }
+        Say ('  IDM folder      : ' + $script:IDMDir)
+        Say ('  IDMan.exe size  : ' + $bytes.Length + ' bytes (image end ' + $end + ')')
+        Say ('  Patched bytes   : ' + $patched + ' / ' + $script:Patches.Count)
+        Say ('  Signature       : ' + $sig)
+        Say ('  FName           : ' + (Get-RegValue $script:HkcuIdm 'FName'))
+        Say ('  LName           : ' + (Get-RegValue $script:HkcuIdm 'LName'))
+        Say ('  Registered      : ' + (Get-RegValue $script:HkcuIdm 'Registered'))
+        Say ('  idmvers         : ' + (Get-RegValue $script:HkcuIdm 'idmvers'))
+        Say ('  AdvIntDriver    : ' + (Get-RegValue $script:HklmIdm 'AdvIntDriverEnabled2'))
+        Say ''
+        if ($patched -eq $script:Patches.Count -and $bytes.Length -eq $end) {
+            Say '  VERDICT: binary is patched. Start IDM and check Help -> About.' 'Green'
         }
-        Write-Log "  Patched 0x$($p.off.ToString('X8'))"
+        else {
+            Say '  VERDICT: binary is NOT fully patched. Run with no options to activate.' 'Yellow'
+        }
+        exit 0
     }
 
-    # String patch: Trial -> Full
-    $searchBytes = [System.Text.Encoding]::ASCII.GetBytes('Trial')
-    $replaceBytes = [System.Text.Encoding]::ASCII.GetBytes('Full ')
-    $strCount = 0
-    $chunkSize = 4096
-    $startAddr = $baseAddr.ToInt64()
-    $endAddr = $baseAddr.ToInt64() + $mod.ModuleMemorySize
+    'selftest' {
+        if (-not $script:IDMBak -or -not (Test-Path $script:IDMBak)) {
+            Fail 'IDMan.exe.BAK (pristine reference) not found.'
+            exit 1
+        }
+        if (-not (Test-Path $script:IDMExe)) { Fail 'IDMan.exe not found.'; exit 1 }
 
-    for ($addr = $searchStart; $addr -lt $searchEnd - $searchBytes.Length; $i++) {
-        $readBytes = New-Object byte[]($chunkSize)
-        $read = 0
-        $result = [NativeMethods]::ReadProcessMemory($hProcess, [IntPtr]$addr, $readBytes, $chunkSize, [ref]$read)
-        if (-not $result) { $addr += $chunkSize; continue }
-        
-        for ($j = 0; $j -lt ($read - $searchBytes.Length); $j++) {
-            $match = $true
-            for ($k = 0; $k -lt $searchBytes.Length; $k++) {
-                if ($readBytes[$j + $k] -ne $searchBytes[$k]) { $match = $false; break }
-            }
-            if ($match) {
-                for ($k = 0; $k -lt $replaceBytes.Length; $k++) {
-                    $b = [byte]$replaceBytes[$k]
-                    [NativeMethods]::WriteProcessMemory($hProcess, [IntPtr]($addr + $j + $k), [byte[]]$byte, 1, [ref]$written) | Out-Null
+        Say '  Applying patch engine to IDMan.exe.BAK ...'
+        $bak = [IO.File]::ReadAllBytes($script:IDMBak)
+        $res = Invoke-PatchBytes -Bytes $bak
+        $mine = Get-Sha256 $res.Bytes
+        $live = Get-Sha256 ([IO.File]::ReadAllBytes($script:IDMExe))
+
+        Say ('  patches applied : ' + $res.Changed + ' (already ' + $res.Already + ', unexpected ' + $res.Unexpected + ')')
+        Say ('  truncated       : ' + $res.Truncated + ' -> ' + $res.Bytes.Length + ' bytes')
+        Say ('  computed sha256 : ' + $mine)
+        Say ('  live IDMan.exe  : ' + $live)
+        Say ''
+        if ($mine -eq $live) {
+            Say '  SELFTEST PASSED - patch engine is byte-identical to the known-good file.' 'Green'
+            exit 0
+        }
+        Say '  SELFTEST: hashes differ (expected if IDM version changed).' 'Yellow'
+        exit 1
+    }
+
+    'restore' {
+        if (-not $script:IDMBak -or -not (Test-Path $script:IDMBak)) {
+            Fail 'IDMan.exe.BAK not found - nothing to restore from.'
+            exit 1
+        }
+        Say '  Stopping IDM ...'
+        Stop-Idm
+        Say '  Restoring original IDMan.exe ...'
+        Copy-Item -LiteralPath $script:IDMBak -Destination $script:IDMExe -Force
+        Say '  Restored. IDM is back to its original, unpatched state.' 'Green'
+        exit 0
+    }
+
+    'activate' {
+        if (-not $script:IDMExe) {
+            Fail 'Internet Download Manager was not found. Install IDM first.'
+            exit 1
+        }
+
+        # 1. Stop IDM ------------------------------------------------------
+        Say '  [1/5] Closing Internet Download Manager ...'
+        Stop-Idm
+        Say '        done.' 'DarkGray'
+        Say ''
+
+        # 2. Backup --------------------------------------------------------
+        Say '  [2/5] Checking backup ...'
+        if (-not (Test-Path $script:IDMBak)) {
+            Copy-Item -LiteralPath $script:IDMExe -Destination $script:IDMBak -Force
+            Say ('        created ' + $script:IDMBak) 'DarkGray'
+        }
+        else {
+            Say '        backup already present.' 'DarkGray'
+        }
+        Say ''
+
+        # 3. Patch binary --------------------------------------------------
+        Say '  [3/5] Patching IDMan.exe ...'
+        $bytes = [IO.File]::ReadAllBytes($script:IDMExe)
+        $before = $bytes.Length
+        $res = Invoke-PatchBytes -Bytes $bytes
+
+        if ($res.Changed -eq 0 -and -not $res.Truncated) {
+            Say '        already patched - no changes needed.' 'DarkGray'
+        }
+        else {
+            Write-BytesToFile -Path $script:IDMExe -Bytes $res.Bytes
+            Say ('        patched ' + $res.Changed + ' byte(s); size ' + $before + ' -> ' + $res.Bytes.Length)
+        }
+        if ($res.Unexpected -gt 0) {
+            Say ('        note: ' + $res.Unexpected + ' byte(s) did not match the expected original') 'Yellow'
+        }
+        Say ''
+
+        # 4. Registry ------------------------------------------------------
+        Say '  [4/5] Applying registry registration ...'
+        $user = $env:USERNAME
+        Set-RegString $script:HkcuIdm 'FName' $user
+        Set-RegString $script:HkcuIdm 'LName' ''
+        Set-RegDword  $script:HkcuIdm 'Registered' 1
+        Set-RegDword  $script:HklmIdm 'AdvIntDriverEnabled2' 1
+
+        # Let IDM recompute the version string from the patched binary.
+        foreach ($stale in @('idmvers', 'Serial')) {
+            try {
+                if (Test-Path $script:HkcuIdm) {
+                    Remove-ItemProperty -Path $script:HkcuIdm -Name $stale -ErrorAction SilentlyContinue
                 }
-                $strCount++
-                $j += $searchBytes.Length - 1
+            } catch { }
+        }
+        Say ('        FName=' + $user + ', LName=<empty>, Registered=1, AdvIntDriverEnabled2=1') 'DarkGray'
+        Say ''
+
+        # 5. Verify --------------------------------------------------------
+        Say '  [5/5] Verifying ...'
+        $checks = New-Object System.Collections.ArrayList
+
+        $disk = [IO.File]::ReadAllBytes($script:IDMExe)
+        $diskEnd = Get-EndOfSections $disk
+        $goodBytes = 0
+        foreach ($p in $script:Patches) { if ($disk[$p.Off] -eq $p.New) { $goodBytes++ } }
+        [void]$checks.Add(@{ Name = 'binary patches applied'; Ok = ($goodBytes -eq $script:Patches.Count); Detail = "$goodBytes/$($script:Patches.Count)" })
+        [void]$checks.Add(@{ Name = 'signature stripped (no tamper flag)'; Ok = ($disk.Length -eq $diskEnd); Detail = "$($disk.Length) bytes" })
+        [void]$checks.Add(@{ Name = 'FName set'; Ok = ((Get-RegValue $script:HkcuIdm 'FName') -eq $user); Detail = "$user" })
+        [void]$checks.Add(@{ Name = 'Registered = 1'; Ok = ((Get-RegValue $script:HkcuIdm 'Registered') -eq 1); Detail = "$(Get-RegValue $script:HkcuIdm 'Registered')" })
+        [void]$checks.Add(@{ Name = 'AdvIntDriverEnabled2 = 1'; Ok = ((Get-RegValue $script:HklmIdm 'AdvIntDriverEnabled2') -eq 1); Detail = "$(Get-RegValue $script:HklmIdm 'AdvIntDriverEnabled2')" })
+
+        # End-to-end: launch IDM, confirm it starts, close it gracefully so it
+        # persists its licence state, then read the version string back.
+        Say '        launching IDM for a live check ...' 'DarkGray'
+        $idmProc = $null
+        try { $idmProc = Start-Process -FilePath $script:IDMExe -PassThru -ErrorAction Stop }
+        catch { Say '        (could not launch IDM for the live check)' 'Yellow' }
+
+        $started = $false
+        if ($idmProc) {
+            for ($i = 0; $i -lt 10; $i++) {
+                Start-Sleep -Milliseconds 700
+                $idmProc.Refresh()
+                if (-not $idmProc.HasExited) { $started = $true; break }
             }
         }
-        $addr += $read
+        $startedDetail = if ($started) { 'running' } else { 'exited immediately' }
+        [void]$checks.Add(@{ Name = 'IDM starts without complaining'; Ok = $started; Detail = $startedDetail })
+
+        # IDM only persists "idmvers" when it shuts down cleanly, so ask the
+        # main window to close rather than killing the process outright.
+        $ver = $null
+        if ($started) {
+            try { [void]$idmProc.CloseMainWindow() } catch { }
+            for ($i = 0; $i -lt 16; $i++) {
+                Start-Sleep -Milliseconds 500
+                $ver = Get-RegValue $script:HkcuIdm 'idmvers'
+                if ($ver) { break }
+            }
+        }
+        Stop-Idm
+
+        $isFull = ($ver -and ($ver -match 'Full') -and ($ver -notmatch 'Trial'))
+        [void]$checks.Add(@{ Name = 'IDM reports a full licence'; Ok = [bool]$isFull; Detail = "$ver" })
+
+        Say ''
+        foreach ($c in $checks) {
+            if ($c.Ok) { Say ('        [ OK ] ' + $c.Name + '  (' + $c.Detail + ')') 'Green' }
+            else { Say ('        [FAIL] ' + $c.Name + '  (' + $c.Detail + ')') 'Red' }
+        }
+        Say ''
+
+        $failed = @($checks | Where-Object { -not $_.Ok })
+        if ($failed.Count -eq 0) {
+            Say '  ============================================================' 'Green'
+            Say '   REGISTERED - IDM now has a full, permanent licence.' 'Green'
+            Say '  ============================================================' 'Green'
+            Say ''
+            Say '   Open IDM -> Help -> About to confirm it says "Full".' 'Gray'
+            Say ''
+            exit 0
+        }
+
+        Say '  ============================================================' 'Red'
+        Say ('   NOT REGISTERED - ' + $failed.Count + ' check(s) failed.') 'Red'
+        Say '  ============================================================' 'Red'
+        Say ''
+        Say '   Send the log file so the cause can be identified:' 'Gray'
+        Say ('   ' + $LogFile) 'Gray'
+        Say ''
+        exit 1
     }
-
-    [NativeMethods]::FlushInstructionCache($hProcess, [IntPtr]::Zero, 0)
-    [NativeMethods]::ResumeThread($hThread)
-    [NativeMethods]::CloseHandle($hProcess)
-    [NativeMethods]::CloseHandle($hThread)
-
-    Write-Log "Patch complete: $total code bytes + $strCount string patches"
-    exit 0
 }
-
-# Register mode - close IDM first, then set registry
-Get-Process -Name IDMan,IDMBroker -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
-
-$userName = [System.Environment]::UserName
-$trialNames = @('FName','LName','Serial','tvfrdt','radxcnt','LstCheck','LastCheckQU','idmvers','Registered')
-
-foreach ($n in $trialNames) {
-    & reg.exe delete $dmReg /v $n /f 2>&1 | Out-Null
-}
-
-& reg.exe add $dmReg /v FName /t REG_SZ /d $userName /f 2>&1 | Out-Null
-& reg.exe add $dmReg /v LName /t REG_SZ /d "" /f 2>&1 | Out-Null
-& reg.exe add $dmReg /v Registered /t REG_DWORD /d 1 /f 2>&1 | Out-Null
-& reg.exe add $idmReg /v AdvIntDriverEnabled2 /t REG_DWORD /d 1 /f 2>&1 | Out-Null
-& reg.exe add $idmReg /v Registered /t REG_DWORD /d 1 /f 2>&1 | Out-Null
-
-Write-Log "Registration applied: FName=$userName, AdvIntDriverEnabled2=1"
-exit 0

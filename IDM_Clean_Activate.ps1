@@ -25,7 +25,7 @@ function Write-Log {
 }
 
 #===============================================================================
-# Windows API declarations for in-memory patching
+# Windows API for in-memory patching
 #===============================================================================
 Add-Type @"
 using System;
@@ -72,19 +72,9 @@ public class NativeMethods {
     [DllImport("kernel32.dll", SetLastError = true)]
     public static extern uint GetLastError();
 
-    // Process access rights
-    public const uint PROCESS_VM_READ = 0x0010;
-    public const uint PROCESS_VM_WRITE = 0x0020;
-    public const uint PROCESS_VM_OPERATION = 0x0008;
     public const uint PROCESS_ALL_ACCESS = 0x1F0FFF;
-
-    // Creation flags
     public const uint CREATE_SUSPENDED = 0x00000004;
     public const uint CREATE_NEW_CONSOLE = 0x00000010;
-
-    // Memory protection
-    public const uint PAGE_READWRITE = 0x04;
-    public const uint PAGE_EXECUTE_READWRITE = 0x40;
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Auto)]
     public struct STARTUPINFO {
@@ -168,21 +158,26 @@ if ($Mode -eq 'patch') {
     $si.cb = [System.Runtime.InteropServices.Marshal]::SizeOf($si)
     $pi = New-Object NativeMethods+PROCESS_INFORMATION
 
-    $result = [NativeMethods]::CreateProcess(
-        $ExePath,
-        $null,
-        [IntPtr]::Zero,
-        [IntPtr]::Zero,
-        $false,
-        [NativeMethods]::CREATE_SUSPENDED -bor [NativeMethods]::CREATE_NEW_CONSOLE,
-        [IntPtr]::Zero,
-        [System.IO.Path]::GetDirectoryName($ExePath),
-        [ref]$si,
-        [ref]$pi)
+    try {
+        $result = [NativeMethods]::CreateProcess(
+            $ExePath,
+            $null,
+            [IntPtr]::Zero,
+            [IntPtr]::Zero,
+            $false,
+            [NativeMethods]::CREATE_SUSPENDED -bor [NativeMethods]::CREATE_NEW_CONSOLE,
+            [IntPtr]::Zero,
+            [System.IO.Path]::GetDirectoryName($ExePath),
+            [ref]$si,
+            [ref]$pi)
 
-    if (-not $result) {
-        $err = [NativeMethods]::GetLastError()
-        Write-Log "ERROR: Could not start IDMan.exe (error $err)"
+        if (-not $result) {
+            $err = [NativeMethods]::GetLastError()
+            Write-Log "ERROR: Could not start IDMan.exe (error $err)"
+            exit 1
+        }
+    } catch {
+        Write-Log "ERROR: Failed to start IDM: $($_.Exception.Message)"
         exit 1
     }
 
@@ -192,8 +187,9 @@ if ($Mode -eq 'patch') {
     Write-Log "IDMan.exe started in suspended state (PID: $pid)"
 
     # Get module base address
-    $proc = Get-Process -Id $pid -ErrorAction SilentlyContinue
-    if (-not $proc) {
+    try {
+        $proc = Get-Process -Id $pid -ErrorAction Stop
+    } catch {
         Write-Log "ERROR: Could not find IDMan.exe process"
         [NativeMethods]::ResumeThread($hThread)
         [NativeMethods]::CloseHandle($hProcess)

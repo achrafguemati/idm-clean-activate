@@ -8,6 +8,7 @@ title IDM Clean Activate v2.0 - In-Memory Patching
 :: ============================================================================
 
 set "MODE=register"
+set "DO_UPDATE=1"
 set "SHOW_HELP=0"
 
 if not "%~1"=="" (
@@ -16,6 +17,7 @@ if not "%~1"=="" (
     if /i "%%A"=="/freeze" set "MODE=freeze"
     if /i "%%A"=="/reset" set "MODE=reset"
     if /i "%%A"=="/status" set "MODE=status"
+    if /i "%%A"=="/noupdate" set "DO_UPDATE=0"
     if /i "%%A"=="/help" set "SHOW_HELP=1"
     if /i "%%A"=="/?" set "SHOW_HELP=1"
   )
@@ -48,59 +50,33 @@ echo  Crack EXEs: not required
 echo ============================================================================
 echo.
 
-call :check_idm
-
-if /i "%MODE%"=="status" (
-  call :run_status
-  goto :done
-)
-
-call :run_activate
-goto :done
-
-:: ===========================================================================
-::  Subroutines
-:: ===========================================================================
-
-:mark
->>"%LOG%" echo [%DATE% %TIME%] %~1
-exit /b 0
-
-:check_idm
-if exist "%IDM_EXE%" (
-  call :get_idm_version
-  echo   Installed IDM: !IDM_VER!
-) else (
-  echo   IDM is not installed!
-  set "IDM_VER="
-)
-echo.
-exit /b 0
-
-:get_idm_version
-set "IDM_VER="
-powershell -NoProfile -Command "if(Test-Path '%IDM_EXE%'){(Get-Item '%IDM_EXE%').VersionInfo.FileVersion}" > "%WORK%\ver.txt" 2>nul
-set /p IDM_VER=<"%WORK%\ver.txt"
-exit /b 0
-
-:run_activate
-echo [1/1] Applying lifetime registration...
+:: Check if IDM exists
 if not exist "%IDM_EXE%" (
   echo   ERROR: IDM executable not found at:
   echo   %IDM_EXE%
   echo   Please install IDM first.
-  set "EXITCODE=2"
-  exit /b 2
+  pause
+  exit /b 1
 )
 
+echo   Installed IDM: 
+powershell -NoProfile -Command "(Get-Item '%IDM_EXE%').VersionInfo.FileVersion" 2>&1 | findstr /v "^$"
+
+echo.
 echo   Patching IDMan.exe IN MEMORY...
 echo   (IDM will not detect this modification)
+echo.
+
 powershell -NoProfile -ExecutionPolicy Bypass -File "%~dpn0.ps1" -Mode patch -ExePath "%IDM_EXE%" -LogFile "%WORK%\patch.log"
 if errorlevel 1 (
+  echo.
   echo   ERROR: Binary patch failed!
+  echo   See %WORK%\patch.log for details.
+  pause
   exit /b 2
 )
 
+echo.
 echo   Applying registry registration...
 powershell -NoProfile -ExecutionPolicy Bypass -File "%~dpn0.ps1" -Mode register -ExePath "%IDM_EXE%" -LogFile "%WORK%\freeze.log"
 if errorlevel 1 (
@@ -111,26 +87,26 @@ echo.
 echo   ============================================================================
 echo   Lifetime registration applied successfully!
 echo   ============================================================================
+echo.
+echo   Now start IDM and check: Help -> About
+echo   It should show "Registered" with no "Trial" label.
+echo.
+pause
 exit /b 0
 
 :run_status
 echo [STATUS] IDM Activation Status
 echo.
-call :check_idm
+if exist "%IDM_EXE%" (
+  powershell -NoProfile -Command "if(Test-Path '%IDM_EXE%'){(Get-Item '%IDM_EXE%').VersionInfo.FileVersion}" 2>&1
+) else (
+  echo   IDM is not installed!
+)
 echo.
-echo  Registry state:
 reg.exe query "HKCU\Software\DownloadManager" /v FName 2>&1 | findstr /i "FName"
 reg.exe query "HKCU\Software\DownloadManager" /v Registered 2>&1 | findstr /i "Registered"
 reg.exe query "HKLM\SOFTWARE\Wow6432Node\Internet Download Manager" /v AdvIntDriverEnabled2 2>&1 | findstr /i "AdvIntDriverEnabled2"
 echo.
-exit /b 0
-
-:done
-echo ============================================================================
-echo  Done! Check IDM Help -> About to confirm registration.
-echo  Logs: %WORK%
-echo ============================================================================
-pause
 exit /b 0
 
 :usage
@@ -141,7 +117,7 @@ echo   /register        Lifetime registration (recommended)
 echo   /freeze          Trial freeze
 echo   /reset           Unlock trial state, restart IDM
 echo   /status          Show current activation state
-echo   /noupdate        Skip IDM update check
+echo   /noupdate        Skip IDM update
 echo   /help            Show this help
 echo.
 echo  The script patches IDMan.exe IN MEMORY - IDM never detects modification.

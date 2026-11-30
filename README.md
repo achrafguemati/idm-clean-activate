@@ -1,4 +1,4 @@
-# IDM Clean Activate v3.1
+# IDM Clean Activate v3.2
 
 A self-contained activator for **Internet Download Manager 6.43** that registers
 IDM permanently using **only** the documented binary patch set and registry
@@ -13,7 +13,8 @@ values. It does **not** ship, download, or run any third-party crack executable.
 3. Approve the UAC prompt.
 4. The script patches IDM, applies the registration, verifies itself, and prints
    a clear **REGISTERED** / **NOT REGISTERED** verdict.
-5. Open IDM → **Help → About** — it should show a full licence with no *Trial*.
+5. The script restarts IDM for you — open **Help → About**, it should show a
+   full licence with no *Trial*.
 
 The window always stays open at the end and reports the exit code, so nothing
 can disappear before you read it.
@@ -30,6 +31,7 @@ can disappear before you read it.
 | 4 | Applies **29 bytes** across **15 patch sites**, then strips the Authenticode certificate table |
 | 5 | Writes the registration values and **defers IDM's automatic update check** |
 | 6 | Verifies everything, including a live launch of IDM |
+| 7 | Restarts IDM and leaves it running so you can check **Help → About** |
 
 The patch set and registry values are exactly what the original crack tool
 applied — they were recovered by byte-diffing a pristine `IDMan.exe` against the
@@ -54,7 +56,7 @@ IDM_Clean_Activate.cmd -Force       :: patch a non-standard IDM build
 
 ## Verification
 
-The activation ends with nine checks and a single verdict:
+The activation ends with nine checks, a restart of IDM, and a single verdict:
 
 ```
 [ OK ] IDM build is supported  (6, 43, 19, 2)

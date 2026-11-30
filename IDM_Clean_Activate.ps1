@@ -1,5 +1,5 @@
-<#
-    IDM Clean Activate v3.1
+﻿<#
+    IDM Clean Activate v3.2
     ---------------------------------------------------------------------------
     Registers Internet Download Manager for life using ONLY the documented
     binary patch set + registry values. No third-party crack executable.
@@ -277,7 +277,7 @@ if ($NeedsAdmin -and -not (Test-Admin) -and -not $Elevated) {
 if ($Mode -ne 'status') {
     Say ''
     Say '  ============================================================' 'Cyan'
-    Say '   IDM Clean Activate v3.1' 'Cyan'
+    Say '   IDM Clean Activate v3.2' 'Cyan'
     Say '  ============================================================' 'Cyan'
     Say ''
 }
@@ -390,7 +390,7 @@ switch ($Mode) {
         }
 
         # 1. Version check -------------------------------------------------
-        Say '  [1/6] Checking IDM version ...'
+        Say '  [1/7] Checking IDM version ...'
         $ver = Get-IdmVersion $script:IDMExe
         $supported = Test-SupportedVersion $ver
         if (-not $supported) {
@@ -414,13 +414,13 @@ switch ($Mode) {
         Say ''
 
         # 2. Stop IDM ------------------------------------------------------
-        Say '  [2/6] Closing Internet Download Manager ...'
+        Say '  [2/7] Closing Internet Download Manager ...'
         Stop-Idm
         Say '        done.' 'DarkGray'
         Say ''
 
         # 3. Backup --------------------------------------------------------
-        Say '  [3/6] Checking backup ...'
+        Say '  [3/7] Checking backup ...'
         if (-not (Test-Path $script:IDMBak)) {
             Copy-Item -LiteralPath $script:IDMExe -Destination $script:IDMBak -Force
             Say ('        created ' + $script:IDMBak) 'DarkGray'
@@ -431,7 +431,7 @@ switch ($Mode) {
         Say ''
 
         # 4. Patch binary --------------------------------------------------
-        Say '  [4/6] Patching IDMan.exe ...'
+        Say '  [4/7] Patching IDMan.exe ...'
         $bytes = [IO.File]::ReadAllBytes($script:IDMExe)
         $before = $bytes.Length
 
@@ -458,7 +458,7 @@ switch ($Mode) {
         Say ''
 
         # 5. Registry ------------------------------------------------------
-        Say '  [5/6] Applying registry registration ...'
+        Say '  [5/7] Applying registry registration ...'
         $user = $env:USERNAME
         Set-RegString $script:HkcuIdm 'FName' $user
         Set-RegString $script:HkcuIdm 'LName' ''
@@ -485,7 +485,7 @@ switch ($Mode) {
         Say ''
 
         # 6. Verify --------------------------------------------------------
-        Say '  [6/6] Verifying ...'
+        Say '  [6/7] Verifying ...'
         $checks = New-Object System.Collections.ArrayList
 
         $disk = [IO.File]::ReadAllBytes($script:IDMExe)
@@ -541,13 +541,44 @@ switch ($Mode) {
         }
         Say ''
 
+        # 7. Start IDM -----------------------------------------------------
+        Say '  [7/7] Starting Internet Download Manager ...'
+        $launched = $false
+        try {
+            # Hand the launch to Explorer so IDM starts at normal integrity,
+            # not elevated, even when this script runs as administrator.
+            Start-Process -FilePath 'explorer.exe' `
+                -ArgumentList ('"' + $script:IDMExe + '"') -ErrorAction Stop | Out-Null
+        }
+        catch { }
+
+        for ($i = 0; $i -lt 14; $i++) {
+            Start-Sleep -Milliseconds 500
+            if (Get-Process -Name 'IDMan' -ErrorAction SilentlyContinue) { $launched = $true; break }
+        }
+        if (-not $launched) {
+            try {
+                Start-Process -FilePath $script:IDMExe -ErrorAction Stop | Out-Null
+                $launched = $true
+            }
+            catch { }
+        }
+
+        if ($launched) {
+            Say '        IDM is running.' 'DarkGray'
+        }
+        else {
+            Say '        could not start IDM automatically - open it manually.' 'Yellow'
+        }
+        Say ''
+
         $failed = @($checks | Where-Object { -not $_.Ok })
         if ($failed.Count -eq 0) {
             Say '  ============================================================' 'Green'
             Say '   REGISTERED - IDM now has a full, permanent licence.' 'Green'
             Say '  ============================================================' 'Green'
             Say ''
-            Say '   Open IDM -> Help -> About to confirm it says "Full".' 'Gray'
+            Say '   IDM is open now: Help -> About should say "Full".' 'Gray'
             Say ('   Auto-update is deferred until ' + $script:FarFutureDate + ' so IDM cannot' ) 'Gray'
             Say '   replace the patched file. Use "restore" to re-enable updates.' 'Gray'
             Say ''

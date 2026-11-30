@@ -187,7 +187,8 @@ if ($Mode -eq 'patch') {
     }
 
     $pid = $pi.dwProcessId
-    $tid = $pi.hThread
+    $hProcess = $pi.hProcess
+    $hThread = $pi.hThread
     Write-Log "IDMan.exe started in suspended state (PID: $pid)"
 
     # Get module base address

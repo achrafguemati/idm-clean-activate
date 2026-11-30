@@ -109,7 +109,7 @@ if errorlevel 1 (
 
 echo.
 echo   ============================================================================
-echo   Registration applied successfully!
+echo   Lifetime registration applied successfully!
 echo   ============================================================================
 exit /b 0
 

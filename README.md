@@ -1,4 +1,4 @@
-# IDM Clean Activate v3.0
+# IDM Clean Activate v3.1
 
 A self-contained activator for **Internet Download Manager 6.43** that registers
 IDM permanently using **only** the documented binary patch set and registry
@@ -24,11 +24,11 @@ can disappear before you read it.
 
 | Step | Action |
 |------|--------|
-| 1 | Stops `IDMan.exe` and `IDMBroker.exe` |
-| 2 | Creates `IDMan.exe.BAK` (a pristine backup) on first run |
-| 3 | Applies **29 bytes** across **15 patch sites** in `IDMan.exe` |
-| 4 | Strips the Authenticode certificate table so the modified file is not flagged as a broken signature |
-| 5 | Writes the registration values to the registry |
+| 1 | **Checks the installed IDM build** — refuses to patch anything but 6.43 build 19 |
+| 2 | Stops `IDMan.exe` and `IDMBroker.exe` |
+| 3 | Creates `IDMan.exe.BAK` (a pristine backup) on first run |
+| 4 | Applies **29 bytes** across **15 patch sites**, then strips the Authenticode certificate table |
+| 5 | Writes the registration values and **defers IDM's automatic update check** |
 | 6 | Verifies everything, including a live launch of IDM |
 
 The patch set and registry values are exactly what the original crack tool
@@ -45,6 +45,7 @@ IDM_Clean_Activate.cmd status       :: show current state (no admin needed)
 IDM_Clean_Activate.cmd selftest     :: prove the patch engine is correct
 IDM_Clean_Activate.cmd restore      :: put the original IDMan.exe back
 IDM_Clean_Activate.cmd help         :: usage
+IDM_Clean_Activate.cmd -Force       :: patch a non-standard IDM build
 ```
 
 `status` and `selftest` do **not** require administrator rights.
@@ -53,14 +54,16 @@ IDM_Clean_Activate.cmd help         :: usage
 
 ## Verification
 
-The activation ends with seven checks and a single verdict:
+The activation ends with nine checks and a single verdict:
 
 ```
+[ OK ] IDM build is supported  (6, 43, 19, 2)
 [ OK ] binary patches applied  (29/29)
 [ OK ] signature stripped (no tamper flag)  (6724096 bytes)
 [ OK ] FName set  (achra)
 [ OK ] Registered = 1  (1)
 [ OK ] AdvIntDriverEnabled2 = 1  (1)
+[ OK ] auto-update deferred  (12/31/99)
 [ OK ] IDM starts without complaining  (running)
 [ OK ] IDM reports a full licence  (v6.43b19 Full)
 
@@ -71,6 +74,37 @@ The last two checks are a real end-to-end test: IDM is launched, allowed to shut
 down cleanly, and the version string it writes (`idmvers`) is read back. IDM only
 writes `Full` when it genuinely believes it is registered — so this cannot report
 a false success.
+
+---
+
+## Version guard and updates
+
+**The patch offsets are tied to one build.** Applying them to any other build
+would corrupt `IDMan.exe`, so the script refuses to run unless the file reports
+`6.43.19.x`.
+
+Two independent safeguards enforce this:
+
+1. **Build check** — `IDMan.exe` must report `6, 43, 19, ...`.
+2. **Byte check** — every one of the 15 patch sites must contain a byte the
+   script recognises (the original or the patched value). If even one site is
+   unfamiliar, it aborts without writing.
+
+`-Force` bypasses both. Only use it if you have re-verified the offsets against
+the new build yourself.
+
+### Why updates are deferred
+
+IDM's own strings state it *"checks for a new release every 2 weeks"*. If it
+downloads an update, the installer replaces `IDMan.exe` and the activation is
+silently lost. To prevent that, activation pushes the next-check timestamps
+(`LastCheckQU`, `LstCheck`) far into the future.
+
+`restore` sets them back to the current time, so updates resume normally.
+
+If IDM is ever updated anyway (manual install, reinstall, or `Help → Check for
+updates`), `status` will show `NOT supported` or `NOT fully patched` — run the
+activator again once the patch table matches the new build.
 
 ---
 
@@ -109,6 +143,8 @@ known-good registered binary — `selftest` proves this with a SHA-256 compariso
 | `HKCU\Software\DownloadManager\FName` | Windows username |
 | `HKCU\Software\DownloadManager\LName` | *(empty)* |
 | `HKCU\Software\DownloadManager\Registered` | `1` |
+| `HKCU\Software\DownloadManager\LastCheckQU` | `2147483647` (defer update check) |
+| `HKCU\Software\DownloadManager\LstCheck` | `12/31/99` (defer update check) |
 | `HKLM\SOFTWARE\Wow6432Node\Internet Download Manager\AdvIntDriverEnabled2` | `1` |
 
 `idmvers` and `Serial` are removed so IDM regenerates the version string from the
@@ -153,6 +189,7 @@ program to its original, unmodified state.
 |---------|-----|
 | Window flashes and closes | Fixed in v3.0 — the window now always waits for a keypress and prints the exit code |
 | `NOT REGISTERED` verdict | Send `%LOCALAPPDATA%\IDM_Clean\activate.log` — every check is logged there |
+| `NOT supported` build | Your IDM is not 6.43 build 19. Update the patch table, or use `-Force` if you re-verified the offsets |
 | IDM updated itself and shows Trial again | Run the activator again; updates replace `IDMan.exe` |
 | Antivirus blocks the file | The patch modifies a signed binary; add an exclusion or use `restore` |
 

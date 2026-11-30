@@ -1,5 +1,5 @@
 <#
-    IDM Clean Activate v3.0
+    IDM Clean Activate v3.1
     ---------------------------------------------------------------------------
     Registers Internet Download Manager for life using ONLY the documented
     binary patch set + registry values. No third-party crack executable.
@@ -15,7 +15,8 @@
 param(
     [ValidateSet('activate', 'status', 'restore', 'selftest', 'help')]
     [string]$Mode = 'activate',
-    [switch]$Elevated
+    [switch]$Elevated,
+    [switch]$Force
 )
 
 $ErrorActionPreference = 'Continue'
@@ -58,6 +59,17 @@ $script:IDMBak = if ($script:IDMDir) { Join-Path $script:IDMDir 'IDMan.exe.BAK' 
 
 $script:HkcuIdm = 'HKCU:\Software\DownloadManager'
 $script:HklmIdm = 'HKLM:\SOFTWARE\Wow6432Node\Internet Download Manager'
+
+# The patch offsets below are specific to one IDM build. Patching any other
+# build would corrupt IDMan.exe, so activation refuses to run on a mismatch.
+$script:SupportedVersion = '6.43.19'
+$script:SupportedBuild   = '19'
+
+# Deferring the automatic update check: IDM re-checks every 2 weeks. Pushing
+# the "last check" timestamp far into the future keeps it from downloading an
+# update that would replace the patched IDMan.exe.
+$script:FarFutureUnix = 2147483647   # 2038-01-19
+$script:FarFutureDate = '12/31/99'
 
 # offset -> @(original, patched). Ground truth extracted by byte-diffing the
 # pristine IDMan.exe.BAK against the known-good registered IDMan.exe.
@@ -206,6 +218,30 @@ function Write-BytesToFile {
     finally { $fs.Dispose() }
 }
 
+function Get-IdmVersion {
+    param([string]$Path)
+    try { return (Get-Item -LiteralPath $Path).VersionInfo.FileVersion }
+    catch { return $null }
+}
+
+# Returns $true when the on-disk build matches the one these offsets target.
+function Test-SupportedVersion {
+    param([string]$VersionString)
+    if (-not $VersionString) { return $false }
+    return ($VersionString -match '^\s*6,\s*43,\s*19(,\s*\d+)?\s*$')
+}
+
+# Counts how many patch sites still hold a byte we recognise (original or
+# already-patched). Anything less means this is a different build.
+function Measure-PatchSites {
+    param([byte[]]$Bytes)
+    $recognised = 0
+    foreach ($p in $script:Patches) {
+        if ($Bytes[$p.Off] -eq $p.Orig -or $Bytes[$p.Off] -eq $p.New) { $recognised++ }
+    }
+    return $recognised
+}
+
 # --------------------------------------------------------------------------
 # Elevation
 # --------------------------------------------------------------------------
@@ -220,6 +256,7 @@ if ($NeedsAdmin -and -not (Test-Admin) -and -not $Elevated) {
             '-File', ('"' + $PSCommandPath + '"'),
             '-Mode', $Mode, '-Elevated'
         )
+        if ($Force) { $argList += '-Force' }
         $proc = Start-Process -FilePath 'powershell.exe' -ArgumentList $argList `
             -Verb RunAs -Wait -PassThru -ErrorAction Stop
         if (Test-Path $LogFile) {
@@ -240,7 +277,7 @@ if ($NeedsAdmin -and -not (Test-Admin) -and -not $Elevated) {
 if ($Mode -ne 'status') {
     Say ''
     Say '  ============================================================' 'Cyan'
-    Say '   IDM Clean Activate v3.0' 'Cyan'
+    Say '   IDM Clean Activate v3.1' 'Cyan'
     Say '  ============================================================' 'Cyan'
     Say ''
 }
@@ -251,12 +288,15 @@ if ($Mode -ne 'status') {
 switch ($Mode) {
 
     'help' {
-        Say 'Usage: IDM_Clean_Activate.cmd [-Mode activate|status|restore|selftest]' 'White'
+        Say 'Usage: IDM_Clean_Activate.cmd [-Mode activate|status|restore|selftest] [-Force]' 'White'
         Say ''
-        Say '  activate   Patch IDMan.exe + registry, then verify (default)' 'Gray'
+        Say '  activate   Check version, patch IDMan.exe + registry, then verify (default)' 'Gray'
         Say '  status     Show current registration state' 'Gray'
-        Say '  restore    Restore IDMan.exe from IDMan.exe.BAK' 'Gray'
+        Say '  restore    Restore IDMan.exe from IDMan.exe.BAK and re-enable updates' 'Gray'
         Say '  selftest   Check the patch engine against the known-good binary' 'Gray'
+        Say ''
+        Say '  -Force     Patch even if the IDM build is not the supported one' 'Yellow'
+        Say '             (only if you know the offsets still apply)' 'DarkGray'
         exit 0
     }
 
@@ -270,8 +310,13 @@ switch ($Mode) {
         $patched = 0
         foreach ($p in $script:Patches) { if ($bytes[$p.Off] -eq $p.New) { $patched++ } }
         $sig = (Get-AuthenticodeSignature -LiteralPath $script:IDMExe).Status
+        $ver = Get-IdmVersion $script:IDMExe
+        $supported = Test-SupportedVersion $ver
+        $lstCheck = Get-RegValue $script:HkcuIdm 'LstCheck'
+        $updatesDeferred = ((Get-RegValue $script:HkcuIdm 'LastCheckQU') -eq $script:FarFutureUnix)
 
         Say ('  IDM folder      : ' + $script:IDMDir)
+        Say ('  IDMan.exe build : ' + $ver + $(if ($supported) { '  (supported)' } else { '  (NOT supported)' }))
         Say ('  IDMan.exe size  : ' + $bytes.Length + ' bytes (image end ' + $end + ')')
         Say ('  Patched bytes   : ' + $patched + ' / ' + $script:Patches.Count)
         Say ('  Signature       : ' + $sig)
@@ -280,9 +325,14 @@ switch ($Mode) {
         Say ('  Registered      : ' + (Get-RegValue $script:HkcuIdm 'Registered'))
         Say ('  idmvers         : ' + (Get-RegValue $script:HkcuIdm 'idmvers'))
         Say ('  AdvIntDriver    : ' + (Get-RegValue $script:HklmIdm 'AdvIntDriverEnabled2'))
+        Say ('  Update check    : ' + $(if ($updatesDeferred) { 'deferred (auto-update blocked)' } else { 'active (last ' + $lstCheck + ')' }))
         Say ''
         if ($patched -eq $script:Patches.Count -and $bytes.Length -eq $end) {
             Say '  VERDICT: binary is patched. Start IDM and check Help -> About.' 'Green'
+        }
+        elseif (-not $supported) {
+            Say '  VERDICT: this IDM build is not supported by the patch set.' 'Red'
+            Say '           Run "restore" then update the patch table for your build.' 'Gray'
         }
         else {
             Say '  VERDICT: binary is NOT fully patched. Run with no options to activate.' 'Yellow'
@@ -325,7 +375,11 @@ switch ($Mode) {
         Stop-Idm
         Say '  Restoring original IDMan.exe ...'
         Copy-Item -LiteralPath $script:IDMBak -Destination $script:IDMExe -Force
+        Say '  Re-enabling the automatic update check ...'
+        Set-RegDword $script:HkcuIdm 'LastCheckQU' ([int][DateTimeOffset]::UtcNow.ToUnixTimeSeconds())
+        Set-RegString $script:HkcuIdm 'LstCheck' (Get-Date -Format 'MM/dd/yy')
         Say '  Restored. IDM is back to its original, unpatched state.' 'Green'
+        Say '  Updates are active again; IDM may upgrade itself and undo patches.' 'DarkGray'
         exit 0
     }
 
@@ -335,14 +389,38 @@ switch ($Mode) {
             exit 1
         }
 
-        # 1. Stop IDM ------------------------------------------------------
-        Say '  [1/5] Closing Internet Download Manager ...'
+        # 1. Version check -------------------------------------------------
+        Say '  [1/6] Checking IDM version ...'
+        $ver = Get-IdmVersion $script:IDMExe
+        $supported = Test-SupportedVersion $ver
+        if (-not $supported) {
+            Say ('        installed build : ' + $ver) 'Yellow'
+            Say  '        supported build : 6.43.19 (build 19)' 'Yellow'
+            if (-not $Force) {
+                Say ''
+                Say '  These patch offsets only apply to IDM 6.43 build 19.' 'Red'
+                Say '  Patching a different build would corrupt IDMan.exe,' 'Red'
+                Say '  so nothing has been changed.' 'Red'
+                Say ''
+                Say '  Either update the patch table for your build, or re-run' 'Gray'
+                Say '  with -Force if you know the offsets still apply.' 'Gray'
+                exit 1
+            }
+            Say '        -Force given, continuing anyway.' 'Yellow'
+        }
+        else {
+            Say ('        ' + $ver + '  (supported)') 'DarkGray'
+        }
+        Say ''
+
+        # 2. Stop IDM ------------------------------------------------------
+        Say '  [2/6] Closing Internet Download Manager ...'
         Stop-Idm
         Say '        done.' 'DarkGray'
         Say ''
 
-        # 2. Backup --------------------------------------------------------
-        Say '  [2/5] Checking backup ...'
+        # 3. Backup --------------------------------------------------------
+        Say '  [3/6] Checking backup ...'
         if (-not (Test-Path $script:IDMBak)) {
             Copy-Item -LiteralPath $script:IDMExe -Destination $script:IDMBak -Force
             Say ('        created ' + $script:IDMBak) 'DarkGray'
@@ -352,10 +430,19 @@ switch ($Mode) {
         }
         Say ''
 
-        # 3. Patch binary --------------------------------------------------
-        Say '  [3/5] Patching IDMan.exe ...'
+        # 4. Patch binary --------------------------------------------------
+        Say '  [4/6] Patching IDMan.exe ...'
         $bytes = [IO.File]::ReadAllBytes($script:IDMExe)
         $before = $bytes.Length
+
+        # Safety net: every patch site must hold a byte we recognise.
+        $recognised = Measure-PatchSites $bytes
+        if ($recognised -lt $script:Patches.Count -and -not $Force) {
+            Say ('        only ' + $recognised + '/' + $script:Patches.Count + ' patch sites match this build') 'Red'
+            Say '        refusing to patch - this is not the expected IDM build.' 'Red'
+            exit 1
+        }
+
         $res = Invoke-PatchBytes -Bytes $bytes
 
         if ($res.Changed -eq 0 -and -not $res.Truncated) {
@@ -370,8 +457,8 @@ switch ($Mode) {
         }
         Say ''
 
-        # 4. Registry ------------------------------------------------------
-        Say '  [4/5] Applying registry registration ...'
+        # 5. Registry ------------------------------------------------------
+        Say '  [5/6] Applying registry registration ...'
         $user = $env:USERNAME
         Set-RegString $script:HkcuIdm 'FName' $user
         Set-RegString $script:HkcuIdm 'LName' ''
@@ -386,22 +473,32 @@ switch ($Mode) {
                 }
             } catch { }
         }
+
+        # Defer IDM's automatic update check (it runs every 2 weeks). An
+        # update would download a new installer and replace the patched
+        # IDMan.exe, silently undoing the activation.
+        Set-RegDword  $script:HkcuIdm 'LastCheckQU' $script:FarFutureUnix
+        Set-RegString $script:HkcuIdm 'LstCheck' $script:FarFutureDate
+
         Say ('        FName=' + $user + ', LName=<empty>, Registered=1, AdvIntDriverEnabled2=1') 'DarkGray'
+        Say ('        update check deferred (next check after ' + $script:FarFutureDate + ')') 'DarkGray'
         Say ''
 
-        # 5. Verify --------------------------------------------------------
-        Say '  [5/5] Verifying ...'
+        # 6. Verify --------------------------------------------------------
+        Say '  [6/6] Verifying ...'
         $checks = New-Object System.Collections.ArrayList
 
         $disk = [IO.File]::ReadAllBytes($script:IDMExe)
         $diskEnd = Get-EndOfSections $disk
         $goodBytes = 0
         foreach ($p in $script:Patches) { if ($disk[$p.Off] -eq $p.New) { $goodBytes++ } }
+        [void]$checks.Add(@{ Name = 'IDM build is supported'; Ok = $supported; Detail = "$ver" })
         [void]$checks.Add(@{ Name = 'binary patches applied'; Ok = ($goodBytes -eq $script:Patches.Count); Detail = "$goodBytes/$($script:Patches.Count)" })
         [void]$checks.Add(@{ Name = 'signature stripped (no tamper flag)'; Ok = ($disk.Length -eq $diskEnd); Detail = "$($disk.Length) bytes" })
         [void]$checks.Add(@{ Name = 'FName set'; Ok = ((Get-RegValue $script:HkcuIdm 'FName') -eq $user); Detail = "$user" })
         [void]$checks.Add(@{ Name = 'Registered = 1'; Ok = ((Get-RegValue $script:HkcuIdm 'Registered') -eq 1); Detail = "$(Get-RegValue $script:HkcuIdm 'Registered')" })
         [void]$checks.Add(@{ Name = 'AdvIntDriverEnabled2 = 1'; Ok = ((Get-RegValue $script:HklmIdm 'AdvIntDriverEnabled2') -eq 1); Detail = "$(Get-RegValue $script:HklmIdm 'AdvIntDriverEnabled2')" })
+        [void]$checks.Add(@{ Name = 'auto-update deferred'; Ok = ((Get-RegValue $script:HkcuIdm 'LastCheckQU') -eq $script:FarFutureUnix); Detail = "$(Get-RegValue $script:HkcuIdm 'LstCheck')" })
 
         # End-to-end: launch IDM, confirm it starts, close it gracefully so it
         # persists its licence state, then read the version string back.
@@ -423,19 +520,19 @@ switch ($Mode) {
 
         # IDM only persists "idmvers" when it shuts down cleanly, so ask the
         # main window to close rather than killing the process outright.
-        $ver = $null
+        $licenceVer = $null
         if ($started) {
             try { [void]$idmProc.CloseMainWindow() } catch { }
             for ($i = 0; $i -lt 16; $i++) {
                 Start-Sleep -Milliseconds 500
-                $ver = Get-RegValue $script:HkcuIdm 'idmvers'
-                if ($ver) { break }
+                $licenceVer = Get-RegValue $script:HkcuIdm 'idmvers'
+                if ($licenceVer) { break }
             }
         }
         Stop-Idm
 
-        $isFull = ($ver -and ($ver -match 'Full') -and ($ver -notmatch 'Trial'))
-        [void]$checks.Add(@{ Name = 'IDM reports a full licence'; Ok = [bool]$isFull; Detail = "$ver" })
+        $isFull = ($licenceVer -and ($licenceVer -match 'Full') -and ($licenceVer -notmatch 'Trial'))
+        [void]$checks.Add(@{ Name = 'IDM reports a full licence'; Ok = [bool]$isFull; Detail = "$licenceVer" })
 
         Say ''
         foreach ($c in $checks) {
@@ -451,6 +548,8 @@ switch ($Mode) {
             Say '  ============================================================' 'Green'
             Say ''
             Say '   Open IDM -> Help -> About to confirm it says "Full".' 'Gray'
+            Say ('   Auto-update is deferred until ' + $script:FarFutureDate + ' so IDM cannot' ) 'Gray'
+            Say '   replace the patched file. Use "restore" to re-enable updates.' 'Gray'
             Say ''
             exit 0
         }

@@ -6,28 +6,15 @@ values. It does **not** ship, download, or run any third-party crack executable.
 
 ---
 
-## Quick start
+## One-line run (fastest)
 
-1. Close IDM (tray icon → **Exit**).
-2. Right-click **`IDM_Clean_Activate.cmd`** → **Run as administrator**.
-3. Approve the UAC prompt.
-4. The script patches IDM, applies the registration, verifies itself, and prints
-   a clear **REGISTERED** / **NOT REGISTERED** verdict.
-5. The script restarts IDM for you — open **Help → About**, it should show a
-   full licence with no *Trial*.
-
-The window always stays open at the end and reports the exit code, so nothing
-can disappear before you read it.
-
----
-
-## One-line run (PowerShell)
-
-For users who don't want to download anything by hand:
+Open **PowerShell** and run:
 
 ```powershell
 irm https://raw.githubusercontent.com/achrafguemati/idm-clean-activate/main/bootstrap.ps1 | iex
 ```
+
+Approve the UAC prompt. That's it — IDM ends up registered and open.
 
 What it does:
 
@@ -47,6 +34,24 @@ no file path, so it is written to disk first and run from there.
 **About short links:** if you want a `bit.ly`-style link, create it yourself and
 point it at the raw `bootstrap.ps1` URL above. Never publish an unclaimed short
 link — whoever registers it next can serve something else under your name.
+
+> GitHub's raw CDN caches files for a few minutes. If you just published a new
+> version and the download looks stale, wait ~5 minutes and run it again.
+
+---
+
+## Quick start (manual download)
+
+1. Close IDM (tray icon → **Exit**).
+2. Right-click **`IDM_Clean_Activate.cmd`** → **Run as administrator**.
+3. Approve the UAC prompt.
+4. The script patches IDM, applies the registration, verifies itself, and prints
+   a clear **REGISTERED** / **NOT REGISTERED** verdict.
+5. The script restarts IDM for you — open **Help → About**, it should show a
+   full licence with no *Trial*.
+
+The window always stays open at the end and reports the exit code, so nothing
+can disappear before you read it.
 
 ---
 

@@ -1,4 +1,4 @@
-﻿# IDM Clean Activate v3.6
+# IDM Clean Activate v3.6
 
 A self-contained activator for **Internet Download Manager 6.43** that registers
 IDM permanently using **only** the documented binary patch set and registry

@@ -1,4 +1,4 @@
-﻿# IDM Clean Activate v3.4
+﻿# IDM Clean Activate v3.5
 
 A self-contained activator for **Internet Download Manager 6.43** that registers
 IDM permanently using **only** the documented binary patch set and registry
@@ -62,7 +62,7 @@ The activation ends with eight checks, a restart of IDM, and a single verdict:
 [ OK ] IDM build is supported  (6, 43, 19, 2)
 [ OK ] binary patches applied  (29/29)
 [ OK ] signature stripped (no tamper flag)  (6724096 bytes)
-[ OK ] FName set  (achra)
+[ OK ] FName matches your account  (a***a)
 [ OK ] Registered = 1  (1)
 [ OK ] AdvIntDriverEnabled2 = 1  (1)
 [ OK ] IDM starts without complaining  (running)

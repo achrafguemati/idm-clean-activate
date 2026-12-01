@@ -1,9 +1,9 @@
 @echo off
 setlocal EnableExtensions
-title IDM Clean Activate v3.4
+title IDM Clean Activate v3.5
 
 :: ===========================================================================
-::  IDM Clean Activate v3.4
+::  IDM Clean Activate v3.5
 ::  Self-contained IDM lifetime activation (no third-party crack executable).
 ::
 ::  Usage:

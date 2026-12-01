@@ -1,5 +1,5 @@
 ﻿<#
-    IDM Clean Activate v3.4
+    IDM Clean Activate v3.5
     ---------------------------------------------------------------------------
     Registers Internet Download Manager for life using ONLY the documented
     binary patch set + registry values. No third-party crack executable.
@@ -172,6 +172,15 @@ function Get-RegValue {
     return $p.$Name
 }
 
+# Never print or log a real account name. Show a masked form instead, so logs
+# and screenshots shared for support do not expose the user's identity.
+function Mask-Name {
+    param([string]$Name)
+    if (-not $Name) { return '<not set>' }
+    if ($Name.Length -le 2) { return ('*' * $Name.Length) }
+    return ($Name.Substring(0, 1) + ('*' * ($Name.Length - 2)) + $Name.Substring($Name.Length - 1))
+}
+
 # Applies the patch table + strips the Authenticode certificate table.
 # Returns a small report object.
 function Invoke-PatchBytes {
@@ -278,7 +287,7 @@ if ($NeedsAdmin -and -not (Test-Admin) -and -not $Elevated) {
 if ($Mode -ne 'status') {
     Say ''
     Say '  ============================================================' 'Cyan'
-    Say '   IDM Clean Activate v3.4' 'Cyan'
+    Say '   IDM Clean Activate v3.5' 'Cyan'
     Say '  ============================================================' 'Cyan'
     Say ''
 }
@@ -320,7 +329,7 @@ switch ($Mode) {
         Say ('  IDMan.exe size  : ' + $bytes.Length + ' bytes (image end ' + $end + ')')
         Say ('  Patched bytes   : ' + $patched + ' / ' + $script:Patches.Count)
         Say ('  Signature       : ' + $sig)
-        Say ('  FName           : ' + (Get-RegValue $script:HkcuIdm 'FName'))
+        Say ('  FName           : ' + (Mask-Name (Get-RegValue $script:HkcuIdm 'FName')) + '  (your Windows account)')
         Say ('  LName           : ' + (Get-RegValue $script:HkcuIdm 'LName'))
         Say ('  Registered      : ' + (Get-RegValue $script:HkcuIdm 'Registered'))
         Say ('  idmvers         : ' + (Get-RegValue $script:HkcuIdm 'idmvers'))
@@ -478,7 +487,7 @@ switch ($Mode) {
         # not be verified, so this is NOT treated as a success criterion.
         Set-RegString $script:HkcuIdm 'LstCheck' $script:FarFutureDate
 
-        Say ('        FName=' + $user + ', LName=<empty>, Registered=1, AdvIntDriverEnabled2=1') 'DarkGray'
+        Say '        FName=<your Windows account>, LName=<empty>, Registered=1, AdvIntDriverEnabled2=1' 'DarkGray'
         Say ('        update-check hint set to ' + $script:FarFutureDate + ' (best effort, not a guarantee)') 'DarkGray'
         Say ''
 
@@ -493,7 +502,7 @@ switch ($Mode) {
         [void]$checks.Add(@{ Name = 'IDM build is supported'; Ok = $supported; Detail = "$ver" })
         [void]$checks.Add(@{ Name = 'binary patches applied'; Ok = ($goodBytes -eq $script:Patches.Count); Detail = "$goodBytes/$($script:Patches.Count)" })
         [void]$checks.Add(@{ Name = 'signature stripped (no tamper flag)'; Ok = ($disk.Length -eq $diskEnd); Detail = "$($disk.Length) bytes" })
-        [void]$checks.Add(@{ Name = 'FName set'; Ok = ((Get-RegValue $script:HkcuIdm 'FName') -eq $user); Detail = "$user" })
+        [void]$checks.Add(@{ Name = 'FName matches your account'; Ok = ((Get-RegValue $script:HkcuIdm 'FName') -eq $user); Detail = (Mask-Name $user) })
         [void]$checks.Add(@{ Name = 'Registered = 1'; Ok = ((Get-RegValue $script:HkcuIdm 'Registered') -eq 1); Detail = "$(Get-RegValue $script:HkcuIdm 'Registered')" })
         [void]$checks.Add(@{ Name = 'AdvIntDriverEnabled2 = 1'; Ok = ((Get-RegValue $script:HklmIdm 'AdvIntDriverEnabled2') -eq 1); Detail = "$(Get-RegValue $script:HklmIdm 'AdvIntDriverEnabled2')" })
 

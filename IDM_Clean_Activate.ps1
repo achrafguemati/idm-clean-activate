@@ -1,5 +1,5 @@
 ﻿<#
-    IDM Clean Activate v3.5
+    IDM Clean Activate v3.6
     ---------------------------------------------------------------------------
     Registers Internet Download Manager for life using ONLY the documented
     binary patch set + registry values. No third-party crack executable.
@@ -287,7 +287,7 @@ if ($NeedsAdmin -and -not (Test-Admin) -and -not $Elevated) {
 if ($Mode -ne 'status') {
     Say ''
     Say '  ============================================================' 'Cyan'
-    Say '   IDM Clean Activate v3.5' 'Cyan'
+    Say '   IDM Clean Activate v3.6' 'Cyan'
     Say '  ============================================================' 'Cyan'
     Say ''
 }

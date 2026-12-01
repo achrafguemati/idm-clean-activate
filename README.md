@@ -1,4 +1,4 @@
-﻿# IDM Clean Activate v3.5
+﻿# IDM Clean Activate v3.6
 
 A self-contained activator for **Internet Download Manager 6.43** that registers
 IDM permanently using **only** the documented binary patch set and registry
@@ -8,12 +8,12 @@ values. It does **not** ship, download, or run any third-party crack executable.
 
 ## Quick start
 
-1. Close IDM (tray icon â†’ **Exit**).
-2. Right-click **`IDM_Clean_Activate.cmd`** â†’ **Run as administrator**.
+1. Close IDM (tray icon → **Exit**).
+2. Right-click **`IDM_Clean_Activate.cmd`** → **Run as administrator**.
 3. Approve the UAC prompt.
 4. The script patches IDM, applies the registration, verifies itself, and prints
    a clear **REGISTERED** / **NOT REGISTERED** verdict.
-5. The script restarts IDM for you â€” open **Help â†’ About**, it should show a
+5. The script restarts IDM for you — open **Help → About**, it should show a
    full licence with no *Trial*.
 
 The window always stays open at the end and reports the exit code, so nothing
@@ -21,20 +21,49 @@ can disappear before you read it.
 
 ---
 
+## One-line run (PowerShell)
+
+For users who don't want to download anything by hand:
+
+```powershell
+irm https://raw.githubusercontent.com/achrafguemati/idm-clean-activate/main/bootstrap.ps1 | iex
+```
+
+What it does:
+
+1. Downloads the activator into `%TEMP%\IDM_Clean_Activate`
+2. Prints the **SHA-256** of each downloaded file so you can verify them
+3. Runs it — approve the UAC prompt when it appears
+
+**Why a bootstrap and not the activator itself?** The activator has to relaunch
+itself elevated, which needs a real file path. Code delivered through a pipe has
+no file path, so it is written to disk first and run from there.
+
+> **Security note:** `irm … | iex` executes remote code with your privileges.
+> That is the same pattern used by malware droppers, and antivirus may flag it.
+> Only use it if you trust this repository — otherwise download the files from
+> the release and run `IDM_Clean_Activate.cmd` yourself.
+
+**About short links:** if you want a `bit.ly`-style link, create it yourself and
+point it at the raw `bootstrap.ps1` URL above. Never publish an unclaimed short
+link — whoever registers it next can serve something else under your name.
+
+---
+
 ## What it does
 
 | Step | Action |
 |------|--------|
-| 1 | **Checks the installed IDM build** â€” refuses to patch anything but 6.43 build 19 |
+| 1 | **Checks the installed IDM build** — refuses to patch anything but 6.43 build 19 |
 | 2 | Stops `IDMan.exe` and `IDMBroker.exe` |
 | 3 | Creates `IDMan.exe.BAK` (a pristine backup) on first run |
 | 4 | Applies **29 bytes** across **15 patch sites**, then strips the Authenticode certificate table |
 | 5 | Writes the registration values and sets a best-effort update hint |
 | 6 | Verifies everything, including a live launch of IDM |
-| 7 | Restarts IDM and leaves it running so you can check **Help â†’ About** |
+| 7 | Restarts IDM and leaves it running so you can check **Help → About** |
 
 The patch set and registry values are exactly what the original crack tool
-applied â€” they were recovered by byte-diffing a pristine `IDMan.exe` against the
+applied — they were recovered by byte-diffing a pristine `IDMan.exe` against the
 registered one. No crack code is included.
 
 ---
@@ -73,8 +102,11 @@ REGISTERED - IDM now has a full, permanent licence.
 
 The last two checks are a real end-to-end test: IDM is launched, allowed to shut
 down cleanly, and the version string it writes (`idmvers`) is read back. IDM only
-writes `Full` when it genuinely believes it is registered â€” so this cannot report
+writes `Full` when it genuinely believes it is registered — so this cannot report
 a false success.
+
+Your account name is never printed or logged. `FName` is read from your Windows
+account at runtime and is shown masked (`a***a`).
 
 ---
 
@@ -86,8 +118,8 @@ would corrupt `IDMan.exe`, so the script refuses to run unless the file reports
 
 Two independent safeguards enforce this:
 
-1. **Build check** â€” `IDMan.exe` must report `6, 43, 19, ...`.
-2. **Byte check** â€” every one of the 15 patch sites must contain a byte the
+1. **Build check** — `IDMan.exe` must report `6, 43, 19, ...`.
+2. **Byte check** — every one of the 15 patch sites must contain a byte the
    script recognises (the original or the patched value). If even one site is
    unfamiliar, it aborts without writing.
 
@@ -117,7 +149,7 @@ What the activator does instead:
 If IDM updates, just run the activator again. `restore` resets `LstCheck` to the
 current date.
 
-> **Do not press "Check for Update"** in `Help â†’ About`. That button downloads
+> **Do not press "Check for Update"** in `Help → About`. That button downloads
 > the official installer, which replaces the patched `IDMan.exe` and undoes the
 > activation. If you pressed it by accident, just run the activator again.
 
@@ -125,29 +157,29 @@ current date.
 
 ## Binary patch set
 
-Offsets are relative to the start of the file. Each entry is *original â†’ patched*.
+Offsets are relative to the start of the file. Each entry is *original → patched*.
 
 | Offset | Original | Patched | Purpose |
 |--------|----------|---------|---------|
-| `0x000158`â€“`0x000159` | `5B FE` | `87 E5` | Redirect a check |
-| `0x000199`â€“`0x00019D` | `9A 66 00 70 29` | `00 00 00 00 00` | Clear trial state |
+| `0x000158`–`0x000159` | `5B FE` | `87 E5` | Redirect a check |
+| `0x000199`–`0x00019D` | `9A 66 00 70 29` | `00 00 00 00 00` | Clear trial state |
 | `0x0002D53D` | `85` | `33` | `XOR EAX, EAX` |
-| `0x0004C4F0`â€“`0x0004C4F5` | `83 E0 0F 83 C0 0F` | `B8 FF FF FF 7F 90` | Force trial flag |
-| `0x000545B8` | `74` | `EB` | `JE` â†’ `JMP` |
-| `0x00074C20` | `6A` | `C3` | `PUSH` â†’ `RET` |
-| `0x000756C0` | `6A` | `C3` | `PUSH` â†’ `RET` |
-| `0x0007B9D0` | `6A` | `C3` | `PUSH` â†’ `RET` |
-| `0x0007C820` | `6A` | `C3` | `PUSH` â†’ `RET` |
-| `0x00083440` | `6A` | `C3` | `PUSH` â†’ `RET` |
-| `0x00084240` | `55` | `C3` | `PUSH EBP` â†’ `RET` |
-| `0x0009184C`â€“`0x0009184D` | `0F 85` | `90 E9` | `JNZ` â†’ `NOP` + `JMP` |
-| `0x000F813E` | `74` | `EB` | `JE` â†’ `JMP` |
-| `0x00132AD0` | `6A` | `C3` | `PUSH` â†’ `RET` |
-| `0x003F6724`, `0x003F6728`â€“`0x003F672B` | `01`, `1E 00 00 00` | `00`, `FF FF FF 7F` | Override trial counter |
+| `0x0004C4F0`–`0x0004C4F5` | `83 E0 0F 83 C0 0F` | `B8 FF FF FF 7F 90` | Force trial flag |
+| `0x000545B8` | `74` | `EB` | `JE` → `JMP` |
+| `0x00074C20` | `6A` | `C3` | `PUSH` → `RET` |
+| `0x000756C0` | `6A` | `C3` | `PUSH` → `RET` |
+| `0x0007B9D0` | `6A` | `C3` | `PUSH` → `RET` |
+| `0x0007C820` | `6A` | `C3` | `PUSH` → `RET` |
+| `0x00083440` | `6A` | `C3` | `PUSH` → `RET` |
+| `0x00084240` | `55` | `C3` | `PUSH EBP` → `RET` |
+| `0x0009184C`–`0x0009184D` | `0F 85` | `90 E9` | `JNZ` → `NOP` + `JMP` |
+| `0x000F813E` | `74` | `EB` | `JE` → `JMP` |
+| `0x00132AD0` | `6A` | `C3` | `PUSH` → `RET` |
+| `0x003F6724`, `0x003F6728`–`0x003F672B` | `01`, `1E 00 00 00` | `00`, `FF FF FF 7F` | Override trial counter |
 
 The signature strip removes the trailing certificate table, truncating the file
 to the end of its last PE section. The result is **byte-identical** to the
-known-good registered binary â€” `selftest` proves this with a SHA-256 comparison.
+known-good registered binary — `selftest` proves this with a SHA-256 comparison.
 
 ---
 
@@ -155,7 +187,7 @@ known-good registered binary â€” `selftest` proves this with a SHA-256 comp
 
 | Key | Value |
 |-----|-------|
-| `HKCU\Software\DownloadManager\FName` | Windows username |
+| `HKCU\Software\DownloadManager\FName` | Your Windows account name (never hardcoded) |
 | `HKCU\Software\DownloadManager\LName` | *(empty)* |
 | `HKCU\Software\DownloadManager\Registered` | `1` |
 | `HKCU\Software\DownloadManager\LstCheck` | `12/31/99` (best-effort update hint) |
@@ -170,8 +202,9 @@ patched binary.
 
 | File | Purpose |
 |------|---------|
-| `IDM_Clean_Activate.cmd` | Launcher â€” never closes early, always shows the result |
+| `IDM_Clean_Activate.cmd` | Launcher — never closes early, always shows the result |
 | `IDM_Clean_Activate.ps1` | All the logic: patch, registry, verify, status, restore |
+| `bootstrap.ps1` | One-line downloader for `irm … \| iex` usage |
 | `docs/technical-notes.md` | Why the original crack package was not used |
 | `README.md` | This document |
 | `LICENSE` | MIT |
@@ -201,8 +234,8 @@ program to its original, unmodified state.
 
 | Symptom | Fix |
 |---------|-----|
-| Window flashes and closes | Fixed in v3.0 â€” the window now always waits for a keypress and prints the exit code |
-| `NOT REGISTERED` verdict | Send `%LOCALAPPDATA%\IDM_Clean\activate.log` â€” every check is logged there |
+| Window flashes and closes | Fixed in v3.0 — the window now always waits for a keypress and prints the exit code |
+| `NOT REGISTERED` verdict | Send `%LOCALAPPDATA%\IDM_Clean\activate.log` — every check is logged there, and your account name is masked |
 | `NOT supported` build | Your IDM is not 6.43 build 19. Update the patch table, or use `-Force` if you re-verified the offsets |
 | IDM updated itself and shows Trial again | Run the activator again; updates replace `IDMan.exe` |
 | Antivirus blocks the file | The patch modifies a signed binary; add an exclusion or use `restore` |

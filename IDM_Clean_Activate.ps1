@@ -1,5 +1,5 @@
 ﻿<#
-    IDM Clean Activate v3.3
+    IDM Clean Activate v3.4
     ---------------------------------------------------------------------------
     Registers Internet Download Manager for life using ONLY the documented
     binary patch set + registry values. No third-party crack executable.
@@ -278,7 +278,7 @@ if ($NeedsAdmin -and -not (Test-Admin) -and -not $Elevated) {
 if ($Mode -ne 'status') {
     Say ''
     Say '  ============================================================' 'Cyan'
-    Say '   IDM Clean Activate v3.3' 'Cyan'
+    Say '   IDM Clean Activate v3.4' 'Cyan'
     Say '  ============================================================' 'Cyan'
     Say ''
 }
@@ -576,8 +576,10 @@ switch ($Mode) {
             Say '  ============================================================' 'Green'
             Say ''
             Say '   IDM is open now: Help -> About should say "Full".' 'Gray'
-            Say '   IDM re-checks for updates every 2 weeks. If it ever updates,' 'Gray'
-            Say '   run this activator again - "status" will show if the patch is gone.' 'Gray'
+            Say '   Do NOT press "Check for Update" - it downloads the official' 'Yellow'
+            Say '   installer and replaces the patched file.' 'Yellow'
+            Say '   If IDM ever updates, run this activator again; "status" shows' 'Gray'
+            Say '   whether the patch is still in place.' 'Gray'
             Say ''
             exit 0
         }

@@ -6,7 +6,36 @@ values. It does **not** ship, download, or run any third-party crack executable.
 
 ---
 
-## One-line run (fastest)
+## Two ways to activate
+
+Both do exactly the same thing. Pick whichever you prefer.
+
+| | Method | Best for |
+|---|---|---|
+| **1** | **Default** — download the files and run the `.cmd` | Most users; no PowerShell typing |
+| **2** | **One-line** — `irm … \| iex` in PowerShell | Fastest; nothing to download by hand |
+
+---
+
+## Method 1 — Default (download and run)
+
+1. Open the [latest release](https://github.com/achrafguemati/idm-clean-activate/releases/latest).
+2. Download **`IDM_Clean_Activate.cmd`** and **`IDM_Clean_Activate.ps1`**.
+   Keep both in the **same folder** — the `.cmd` looks for the `.ps1` next to it.
+3. Close IDM (tray icon → **Exit**).
+4. Right-click **`IDM_Clean_Activate.cmd`** → **Run as administrator**.
+5. Approve the UAC prompt.
+
+The script patches IDM, applies the registration, verifies itself, and prints a
+clear **REGISTERED** / **NOT REGISTERED** verdict. It restarts IDM for you —
+open **Help → About**, it should show a full licence with no *Trial*.
+
+The window always stays open at the end and reports the exit code, so nothing
+can disappear before you read it.
+
+---
+
+## Method 2 — One-line (PowerShell)
 
 Open **PowerShell** and run:
 
@@ -28,8 +57,7 @@ no file path, so it is written to disk first and run from there.
 
 > **Security note:** `irm … | iex` executes remote code with your privileges.
 > That is the same pattern used by malware droppers, and antivirus may flag it.
-> Only use it if you trust this repository — otherwise download the files from
-> the release and run `IDM_Clean_Activate.cmd` yourself.
+> Only use it if you trust this repository — otherwise use **Method 1**.
 
 **About short links:** if you want a `bit.ly`-style link, create it yourself and
 point it at the raw `bootstrap.ps1` URL above. Never publish an unclaimed short
@@ -37,21 +65,6 @@ link — whoever registers it next can serve something else under your name.
 
 > GitHub's raw CDN caches files for a few minutes. If you just published a new
 > version and the download looks stale, wait ~5 minutes and run it again.
-
----
-
-## Quick start (manual download)
-
-1. Close IDM (tray icon → **Exit**).
-2. Right-click **`IDM_Clean_Activate.cmd`** → **Run as administrator**.
-3. Approve the UAC prompt.
-4. The script patches IDM, applies the registration, verifies itself, and prints
-   a clear **REGISTERED** / **NOT REGISTERED** verdict.
-5. The script restarts IDM for you — open **Help → About**, it should show a
-   full licence with no *Trial*.
-
-The window always stays open at the end and reports the exit code, so nothing
-can disappear before you read it.
 
 ---
 

@@ -1,4 +1,4 @@
-# IDM Clean Activate v3.2
+# IDM Clean Activate v3.3
 
 A self-contained activator for **Internet Download Manager 6.43** that registers
 IDM permanently using **only** the documented binary patch set and registry
@@ -29,7 +29,7 @@ can disappear before you read it.
 | 2 | Stops `IDMan.exe` and `IDMBroker.exe` |
 | 3 | Creates `IDMan.exe.BAK` (a pristine backup) on first run |
 | 4 | Applies **29 bytes** across **15 patch sites**, then strips the Authenticode certificate table |
-| 5 | Writes the registration values and **defers IDM's automatic update check** |
+| 5 | Writes the registration values and sets a best-effort update hint |
 | 6 | Verifies everything, including a live launch of IDM |
 | 7 | Restarts IDM and leaves it running so you can check **Help → About** |
 
@@ -56,7 +56,7 @@ IDM_Clean_Activate.cmd -Force       :: patch a non-standard IDM build
 
 ## Verification
 
-The activation ends with nine checks, a restart of IDM, and a single verdict:
+The activation ends with eight checks, a restart of IDM, and a single verdict:
 
 ```
 [ OK ] IDM build is supported  (6, 43, 19, 2)
@@ -65,7 +65,6 @@ The activation ends with nine checks, a restart of IDM, and a single verdict:
 [ OK ] FName set  (achra)
 [ OK ] Registered = 1  (1)
 [ OK ] AdvIntDriverEnabled2 = 1  (1)
-[ OK ] auto-update deferred  (12/31/99)
 [ OK ] IDM starts without complaining  (running)
 [ OK ] IDM reports a full licence  (v6.43b19 Full)
 
@@ -95,18 +94,28 @@ Two independent safeguards enforce this:
 `-Force` bypasses both. Only use it if you have re-verified the offsets against
 the new build yourself.
 
-### Why updates are deferred
+### Updates
 
 IDM's own strings state it *"checks for a new release every 2 weeks"*. If it
 downloads an update, the installer replaces `IDMan.exe` and the activation is
-silently lost. To prevent that, activation pushes the next-check timestamps
-(`LastCheckQU`, `LstCheck`) far into the future.
+silently lost.
 
-`restore` sets them back to the current time, so updates resume normally.
+**This cannot be reliably prevented.** IDM exposes no documented switch to
+disable the check, and it deliberately works around a blocked `hosts` file
+(its own strings say so). Testing showed IDM made no update connection in
+either the "due" or "not due" state, so no registry timestamp can be claimed to
+block it.
 
-If IDM is ever updated anyway (manual install, reinstall, or `Help → Check for
-updates`), `status` will show `NOT supported` or `NOT fully patched` — run the
-activator again once the patch table matches the new build.
+What the activator does instead:
+
+- Sets `LstCheck` far in the future as a **best-effort hint**. It is not
+  counted as a success criterion, because its effect could not be verified.
+- **Detects** the problem instead. `status` reports `NOT supported` or
+  `NOT fully patched` as soon as the file is replaced, and the activator
+  refuses to patch a build it does not know.
+
+If IDM updates, just run the activator again. `restore` resets `LstCheck` to the
+current date.
 
 ---
 
@@ -145,8 +154,7 @@ known-good registered binary — `selftest` proves this with a SHA-256 compariso
 | `HKCU\Software\DownloadManager\FName` | Windows username |
 | `HKCU\Software\DownloadManager\LName` | *(empty)* |
 | `HKCU\Software\DownloadManager\Registered` | `1` |
-| `HKCU\Software\DownloadManager\LastCheckQU` | `2147483647` (defer update check) |
-| `HKCU\Software\DownloadManager\LstCheck` | `12/31/99` (defer update check) |
+| `HKCU\Software\DownloadManager\LstCheck` | `12/31/99` (best-effort update hint) |
 | `HKLM\SOFTWARE\Wow6432Node\Internet Download Manager\AdvIntDriverEnabled2` | `1` |
 
 `idmvers` and `Serial` are removed so IDM regenerates the version string from the

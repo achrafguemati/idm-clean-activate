@@ -1,5 +1,5 @@
 ﻿<#
-    IDM Clean Activate v3.2
+    IDM Clean Activate v3.3
     ---------------------------------------------------------------------------
     Registers Internet Download Manager for life using ONLY the documented
     binary patch set + registry values. No third-party crack executable.
@@ -65,10 +65,11 @@ $script:HklmIdm = 'HKLM:\SOFTWARE\Wow6432Node\Internet Download Manager'
 $script:SupportedVersion = '6.43.19'
 $script:SupportedBuild   = '19'
 
-# Deferring the automatic update check: IDM re-checks every 2 weeks. Pushing
-# the "last check" timestamp far into the future keeps it from downloading an
-# update that would replace the patched IDMan.exe.
-$script:FarFutureUnix = 2147483647   # 2038-01-19
+# IDM re-checks for updates every 2 weeks. There is no documented switch to
+# disable it, so the only practical defence is to notice when the file has been
+# replaced and tell the user to re-run. `LstCheck` is pushed into the future as
+# a best-effort hint; it is deliberately NOT counted as a success criterion
+# because its effect could not be verified.
 $script:FarFutureDate = '12/31/99'
 
 # offset -> @(original, patched). Ground truth extracted by byte-diffing the
@@ -277,7 +278,7 @@ if ($NeedsAdmin -and -not (Test-Admin) -and -not $Elevated) {
 if ($Mode -ne 'status') {
     Say ''
     Say '  ============================================================' 'Cyan'
-    Say '   IDM Clean Activate v3.2' 'Cyan'
+    Say '   IDM Clean Activate v3.3' 'Cyan'
     Say '  ============================================================' 'Cyan'
     Say ''
 }
@@ -313,7 +314,6 @@ switch ($Mode) {
         $ver = Get-IdmVersion $script:IDMExe
         $supported = Test-SupportedVersion $ver
         $lstCheck = Get-RegValue $script:HkcuIdm 'LstCheck'
-        $updatesDeferred = ((Get-RegValue $script:HkcuIdm 'LastCheckQU') -eq $script:FarFutureUnix)
 
         Say ('  IDM folder      : ' + $script:IDMDir)
         Say ('  IDMan.exe build : ' + $ver + $(if ($supported) { '  (supported)' } else { '  (NOT supported)' }))
@@ -325,7 +325,7 @@ switch ($Mode) {
         Say ('  Registered      : ' + (Get-RegValue $script:HkcuIdm 'Registered'))
         Say ('  idmvers         : ' + (Get-RegValue $script:HkcuIdm 'idmvers'))
         Say ('  AdvIntDriver    : ' + (Get-RegValue $script:HklmIdm 'AdvIntDriverEnabled2'))
-        Say ('  Update check    : ' + $(if ($updatesDeferred) { 'deferred (auto-update blocked)' } else { 'active (last ' + $lstCheck + ')' }))
+        Say ('  Update check    : last recorded ' + $lstCheck + ' (best-effort hint only)')
         Say ''
         if ($patched -eq $script:Patches.Count -and $bytes.Length -eq $end) {
             Say '  VERDICT: binary is patched. Start IDM and check Help -> About.' 'Green'
@@ -376,7 +376,6 @@ switch ($Mode) {
         Say '  Restoring original IDMan.exe ...'
         Copy-Item -LiteralPath $script:IDMBak -Destination $script:IDMExe -Force
         Say '  Re-enabling the automatic update check ...'
-        Set-RegDword $script:HkcuIdm 'LastCheckQU' ([int][DateTimeOffset]::UtcNow.ToUnixTimeSeconds())
         Set-RegString $script:HkcuIdm 'LstCheck' (Get-Date -Format 'MM/dd/yy')
         Say '  Restored. IDM is back to its original, unpatched state.' 'Green'
         Say '  Updates are active again; IDM may upgrade itself and undo patches.' 'DarkGray'
@@ -474,14 +473,13 @@ switch ($Mode) {
             } catch { }
         }
 
-        # Defer IDM's automatic update check (it runs every 2 weeks). An
-        # update would download a new installer and replace the patched
-        # IDMan.exe, silently undoing the activation.
-        Set-RegDword  $script:HkcuIdm 'LastCheckQU' $script:FarFutureUnix
+        # Best-effort hint only: push the recorded last-check date forward.
+        # IDM has no documented switch to disable updates, and its effect could
+        # not be verified, so this is NOT treated as a success criterion.
         Set-RegString $script:HkcuIdm 'LstCheck' $script:FarFutureDate
 
         Say ('        FName=' + $user + ', LName=<empty>, Registered=1, AdvIntDriverEnabled2=1') 'DarkGray'
-        Say ('        update check deferred (next check after ' + $script:FarFutureDate + ')') 'DarkGray'
+        Say ('        update-check hint set to ' + $script:FarFutureDate + ' (best effort, not a guarantee)') 'DarkGray'
         Say ''
 
         # 6. Verify --------------------------------------------------------
@@ -498,7 +496,6 @@ switch ($Mode) {
         [void]$checks.Add(@{ Name = 'FName set'; Ok = ((Get-RegValue $script:HkcuIdm 'FName') -eq $user); Detail = "$user" })
         [void]$checks.Add(@{ Name = 'Registered = 1'; Ok = ((Get-RegValue $script:HkcuIdm 'Registered') -eq 1); Detail = "$(Get-RegValue $script:HkcuIdm 'Registered')" })
         [void]$checks.Add(@{ Name = 'AdvIntDriverEnabled2 = 1'; Ok = ((Get-RegValue $script:HklmIdm 'AdvIntDriverEnabled2') -eq 1); Detail = "$(Get-RegValue $script:HklmIdm 'AdvIntDriverEnabled2')" })
-        [void]$checks.Add(@{ Name = 'auto-update deferred'; Ok = ((Get-RegValue $script:HkcuIdm 'LastCheckQU') -eq $script:FarFutureUnix); Detail = "$(Get-RegValue $script:HkcuIdm 'LstCheck')" })
 
         # End-to-end: launch IDM, confirm it starts, close it gracefully so it
         # persists its licence state, then read the version string back.
@@ -579,8 +576,8 @@ switch ($Mode) {
             Say '  ============================================================' 'Green'
             Say ''
             Say '   IDM is open now: Help -> About should say "Full".' 'Gray'
-            Say ('   Auto-update is deferred until ' + $script:FarFutureDate + ' so IDM cannot' ) 'Gray'
-            Say '   replace the patched file. Use "restore" to re-enable updates.' 'Gray'
+            Say '   IDM re-checks for updates every 2 weeks. If it ever updates,' 'Gray'
+            Say '   run this activator again - "status" will show if the patch is gone.' 'Gray'
             Say ''
             exit 0
         }

@@ -1,4 +1,4 @@
-# IDM Clean Activate v3.6
+# IDM Clean Activate v3.7
 
 A self-contained activator for **Internet Download Manager 6.43** that registers
 IDM permanently using **only** the documented binary patch set and registry
@@ -125,6 +125,13 @@ a false success.
 
 Your account name is never printed or logged. `FName` is read from your Windows
 account at runtime and is shown masked (`a***a`).
+
+`status` also reports an **Integration** line, e.g.
+`OK (3/3 required files present)`. These are the browser/system components
+(`IDMShellExt64.dll`, `IDMMsgHost.exe`, `Uninstall.exe`) whose absence makes IDM
+show *"IDM cannot find N file(s)… Please reinstall IDM"* at startup. That message
+is **not** a licence failure — `status` names the missing files, and the
+troubleshooting table below shows the one-command repair.
 
 ---
 
@@ -256,6 +263,7 @@ program to its original, unmodified state.
 | `NOT REGISTERED` verdict | Send `%LOCALAPPDATA%\IDM_Clean\activate.log` — every check is logged there, and your account name is masked |
 | `NOT supported` build | Your IDM is not 6.43 build 19. Update the patch table, or use `-Force` if you re-verified the offsets |
 | IDM updated itself and shows Trial again | Run the activator again; updates replace `IDMan.exe` |
+| `IDM cannot find N file(s) that are necessary for browser and system integration` | Integration components are missing — **not** a licence problem. The usual culprits are `IDMShellExt64.dll`, `IDMMsgHost.exe` and `Uninstall.exe`. Run `status` to see which are missing, then repair with the official installer for your build:\n`idman643build19.exe /skipdlgs`\nand run the activator again. Your licence is not lost. |
 | Antivirus blocks the file | The patch modifies a signed binary; add an exclusion or use `restore` |
 
 ---

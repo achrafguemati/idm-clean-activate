@@ -1,5 +1,5 @@
 ﻿<#
-    IDM Clean Activate v3.6
+    IDM Clean Activate v3.7
     ---------------------------------------------------------------------------
     Registers Internet Download Manager for life using ONLY the documented
     binary patch set + registry values. No third-party crack executable.
@@ -56,6 +56,16 @@ foreach ($candidate in $script:Candidates) {
 }
 $script:IDMExe = if ($script:IDMDir) { Join-Path $script:IDMDir 'IDMan.exe' } else { $null }
 $script:IDMBak = if ($script:IDMDir) { Join-Path $script:IDMDir 'IDMan.exe.BAK' } else { $null }
+
+# Files IDM needs for browser/system integration. If any is missing, IDM shows
+#   "IDM cannot find N file(s) that are necessary for browser and system
+#    integration. Please reinstall IDM"
+# at startup. This exact list was derived by diffing the official installer's
+# own log (IDMSetup2.log) against the files actually present on disk after a
+# repair was needed. They are checked but are NOT a success criterion for the
+# licence: a missing component does not unregister IDM, it only breaks
+# integration. A normal IDM install always has them.
+$script:IntegrationFiles = @('IDMShellExt64.dll', 'IDMMsgHost.exe', 'Uninstall.exe')
 
 $script:HkcuIdm = 'HKCU:\Software\DownloadManager'
 $script:HklmIdm = 'HKLM:\SOFTWARE\Wow6432Node\Internet Download Manager'
@@ -241,6 +251,17 @@ function Test-SupportedVersion {
     return ($VersionString -match '^\s*6,\s*43,\s*19(,\s*\d+)?\s*$')
 }
 
+# Returns the integration files that are absent from the install folder.
+# An empty array means IDM has everything it needs.
+function Get-MissingIntegrationFiles {
+    $missing = @()
+    if (-not $script:IDMDir) { return $missing }
+    foreach ($f in $script:IntegrationFiles) {
+        if (-not (Test-Path (Join-Path $script:IDMDir $f))) { $missing += $f }
+    }
+    return $missing
+}
+
 # Counts how many patch sites still hold a byte we recognise (original or
 # already-patched). Anything less means this is a different build.
 function Measure-PatchSites {
@@ -287,7 +308,7 @@ if ($NeedsAdmin -and -not (Test-Admin) -and -not $Elevated) {
 if ($Mode -ne 'status') {
     Say ''
     Say '  ============================================================' 'Cyan'
-    Say '   IDM Clean Activate v3.6' 'Cyan'
+    Say '   IDM Clean Activate v3.7' 'Cyan'
     Say '  ============================================================' 'Cyan'
     Say ''
 }
@@ -335,6 +356,13 @@ switch ($Mode) {
         Say ('  idmvers         : ' + (Get-RegValue $script:HkcuIdm 'idmvers'))
         Say ('  AdvIntDriver    : ' + (Get-RegValue $script:HklmIdm 'AdvIntDriverEnabled2'))
         Say ('  Update check    : last recorded ' + $lstCheck + ' (best-effort hint only)')
+        $missingIntegration = Get-MissingIntegrationFiles
+        if ($missingIntegration.Count -eq 0) {
+            Say ('  Integration     : OK (' + $script:IntegrationFiles.Count + '/' + $script:IntegrationFiles.Count + ' required files present)') 'DarkGray'
+        }
+        else {
+            Say ('  Integration     : MISSING ' + $missingIntegration.Count + ' - ' + ($missingIntegration -join ', ')) 'Yellow'
+        }
         Say ''
         if ($patched -eq $script:Patches.Count -and $bytes.Length -eq $end) {
             Say '  VERDICT: binary is patched. Start IDM and check Help -> About.' 'Green'
@@ -345,6 +373,12 @@ switch ($Mode) {
         }
         else {
             Say '  VERDICT: binary is NOT fully patched. Run with no options to activate.' 'Yellow'
+        }
+        if ($missingIntegration.Count -gt 0) {
+            Say ''
+            Say ('  IDM will show "cannot find ' + $missingIntegration.Count + ' file(s)" at startup.') 'Yellow'
+            Say '  Fix: run the official installer for this build with /skipdlgs,' 'Gray'
+            Say '  then run this activator again. Your licence is not lost.' 'Gray'
         }
         exit 0
     }
@@ -546,6 +580,18 @@ switch ($Mode) {
             else { Say ('        [FAIL] ' + $c.Name + '  (' + $c.Detail + ')') 'Red' }
         }
         Say ''
+
+        # Integration components are a separate concern from the licence: if
+        # they are missing IDM still runs registered, but it shows a
+        # "cannot find N file(s)" dialog at startup. Warn, do not fail.
+        $missingIntegration = Get-MissingIntegrationFiles
+        if ($missingIntegration.Count -gt 0) {
+            Say ('        [WARN] integration files missing (' + $missingIntegration.Count + '): ' + ($missingIntegration -join ', ')) 'Yellow'
+            Say ('               IDM will show "cannot find ' + $missingIntegration.Count + ' file(s)" at startup.') 'Gray'
+            Say '               Fix: run the official installer for this build with /skipdlgs,' 'Gray'
+            Say '               then run this activator again. The licence is not affected.' 'Gray'
+            Say ''
+        }
 
         # 7. Start IDM -----------------------------------------------------
         Say '  [7/7] Starting Internet Download Manager ...'

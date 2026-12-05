@@ -1,5 +1,5 @@
 ﻿<#
-    IDM Clean Activate v3.9.1
+    IDM Clean Activate v3.10.0
     ---------------------------------------------------------------------------
     Registers Internet Download Manager for life using ONLY the documented
     binary patch set + registry values. No third-party crack executable.
@@ -45,17 +45,27 @@ function Fail {
 # Constants
 # --------------------------------------------------------------------------
 $script:IDMDir = $null
+$script:IDMExe = $null
+$script:IDMBak = $null
 $script:Candidates = @()
 if (${env:ProgramFiles(x86)}) { $script:Candidates += (Join-Path ${env:ProgramFiles(x86)} 'Internet Download Manager') }
 if ($env:ProgramFiles) { $script:Candidates += (Join-Path $env:ProgramFiles 'Internet Download Manager') }
-foreach ($candidate in $script:Candidates) {
-    if (Test-Path (Join-Path $candidate 'IDMan.exe')) {
-        $script:IDMDir = $candidate
-        break
+
+function Find-Idm {
+    foreach ($candidate in $script:Candidates) {
+        if (Test-Path (Join-Path $candidate 'IDMan.exe')) {
+            $script:IDMDir = $candidate
+            $script:IDMExe = Join-Path $candidate 'IDMan.exe'
+            $script:IDMBak = Join-Path $candidate 'IDMan.exe.BAK'
+            return $true
+        }
     }
+    $script:IDMDir = $null
+    $script:IDMExe = $null
+    $script:IDMBak = $null
+    return $false
 }
-$script:IDMExe = if ($script:IDMDir) { Join-Path $script:IDMDir 'IDMan.exe' } else { $null }
-$script:IDMBak = if ($script:IDMDir) { Join-Path $script:IDMDir 'IDMan.exe.BAK' } else { $null }
+$null = Find-Idm
 
 # Files IDM needs for browser/system integration. If any is missing, IDM shows
 #   "IDM cannot find N file(s) that are necessary for browser and system
@@ -81,6 +91,18 @@ $script:SupportedBuild   = '19'
 # a best-effort hint; it is deliberately NOT counted as a success criterion
 # because its effect could not be verified.
 $script:FarFutureDate = '12/31/99'
+
+# The official download page now ships 6.43 build 20, which this patch table
+# does not support. These are pinned Internet Archive copies of the genuine,
+# Tonec-signed 6.43 build 19 installer (byte-identical to the local one used
+# to derive the patch table). SHA-256 and Authenticode are verified before it
+# is executed, so a tampered or substituted download is rejected.
+$script:InstallerSha256 = 'AB577063D4D157CACF126D38DB237886493E5888A3E1E259DFB72E95B297376B'
+$script:InstallerUrls = @(
+    'https://web.archive.org/web/20261130233127id_/https://download.internetdownloadmanager.com/idman643build19.exe',
+    'https://web.archive.org/web/20261128162517id_/https://download.internetdownloadmanager.com/idman643build19.exe'
+)
+$script:InstallerFile = Join-Path $WorkDir 'idman643build19.exe'
 
 # offset -> @(original, patched). Ground truth extracted by byte-diffing the
 # pristine IDMan.exe.BAK against the known-good registered IDMan.exe.
@@ -271,6 +293,48 @@ function Test-SupportedVersion {
     return ($VersionString -match '^\s*6,\s*43,\s*19(,\s*\d+)?\s*$')
 }
 
+# Downloads, verifies and silently installs the supported 6.43 build 19.
+# Used when IDM is missing or an older/unsupported build is installed.
+function Install-Idm {
+    Say '  Downloading the supported IDM 6.43 build 19 installer ...' 'Yellow'
+    Say ('  Target : ' + $script:InstallerFile) 'DarkGray'
+
+    $ok = $false
+    foreach ($url in $script:InstallerUrls) {
+        try {
+            Say ('  Source : ' + $url) 'DarkGray'
+            Invoke-WebRequest -Uri $url -OutFile $script:InstallerFile -UseBasicParsing -TimeoutSec 600
+            $hash = (Get-FileHash -LiteralPath $script:InstallerFile -Algorithm SHA256).Hash
+            if ($hash -eq $script:InstallerSha256) { $ok = $true; break }
+            Say ('  hash mismatch from this mirror, trying next ...') 'Yellow'
+        }
+        catch {
+            Say ('  download failed: ' + $_.Exception.Message) 'Yellow'
+        }
+    }
+    if (-not $ok) {
+        throw 'Could not download a verified installer from any mirror.'
+    }
+
+    $sig = Get-AuthenticodeSignature -LiteralPath $script:InstallerFile
+    if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notlike '*Tonec Inc.*') {
+        throw ('Installer signature check failed: ' + $sig.Status)
+    }
+    Say '  Installer verified (Tonec signature + SHA-256).' 'Green'
+
+    Say '  Running the installer silently (/skipdlgs) ...' 'Gray'
+    $p = Start-Process -FilePath $script:InstallerFile -ArgumentList '/skipdlgs' -Wait -PassThru
+    Say ('  installer exit code: ' + $p.ExitCode) 'DarkGray'
+
+    for ($i = 0; $i -lt 30; $i++) {
+        if (Find-Idm) { break }
+        Start-Sleep -Seconds 1
+    }
+    if (-not $script:IDMExe) {
+        throw 'IDM was not found after the installer finished.'
+    }
+}
+
 # Returns the integration files that are absent from the install folder.
 # An empty array means IDM has everything it needs.
 function Get-MissingIntegrationFiles {
@@ -380,7 +444,7 @@ if ($NeedsAdmin -and -not (Test-Admin) -and -not $Elevated) {
 if ($Mode -ne 'status') {
     Say ''
     Say '  ============================================================' 'Cyan'
-    Say '   IDM Clean Activate v3.9.1' 'Cyan'
+    Say '   IDM Clean Activate v3.10.0' 'Cyan'
     Say '  ============================================================' 'Cyan'
     Say ''
 }
@@ -393,7 +457,7 @@ switch ($Mode) {
     'help' {
         Say 'Usage: IDM_Clean_Activate.cmd [-Mode activate|status|restore|selftest|diag|watch] [-Force]' 'White'
         Say ''
-        Say '  activate   Check version, patch IDMan.exe + registry, then verify (default)' 'Gray'
+        Say '  activate   Install IDM if needed, patch, register, verify (default)' 'Gray'
         Say '  status     Show current registration state' 'Gray'
         Say '  restore    Restore IDMan.exe from IDMan.exe.BAK and re-enable updates' 'Gray'
         Say '  selftest   Check the patch engine against the known-good binary' 'Gray'
@@ -571,9 +635,19 @@ switch ($Mode) {
     }
 
     'activate' {
-        if (-not $script:IDMExe) {
-            Fail 'Internet Download Manager was not found. Install IDM first.'
-            exit 1
+        # 0. Install IDM if it is missing -----------------------------------
+        if (-not $script:IDMExe -or -not (Test-Path $script:IDMExe)) {
+            Say '  [0/7] Internet Download Manager not found.' 'Yellow'
+            Say '        Installing the supported build first ...' 'Yellow'
+            try {
+                Install-Idm
+                Say ('        installed: ' + $script:IDMExe) 'DarkGray'
+            }
+            catch {
+                Fail ('Could not install IDM: ' + $_.Exception.Message)
+                exit 1
+            }
+            Say ''
         }
 
         # 1. Version check -------------------------------------------------
@@ -585,15 +659,25 @@ switch ($Mode) {
             Say  '        supported build : 6.43.19 (build 19)' 'Yellow'
             if (-not $Force) {
                 Say ''
-                Say '  These patch offsets only apply to IDM 6.43 build 19.' 'Red'
-                Say '  Patching a different build would corrupt IDMan.exe,' 'Red'
-                Say '  so nothing has been changed.' 'Red'
-                Say ''
-                Say '  Either update the patch table for your build, or re-run' 'Gray'
-                Say '  with -Force if you know the offsets still apply.' 'Gray'
-                exit 1
+                Say '  This activator only patches IDM 6.43 build 19.' 'Red'
+                Say '  Installing the supported build now ...' 'Yellow'
+                try {
+                    Install-Idm
+                    $ver = Get-IdmVersion $script:IDMExe
+                    $supported = Test-SupportedVersion $ver
+                    if (-not $supported) {
+                        throw ('Installed build is still ' + $ver)
+                    }
+                    Say ('        installed: ' + $ver) 'DarkGray'
+                }
+                catch {
+                    Fail ('Could not install the supported build: ' + $_.Exception.Message)
+                    exit 1
+                }
             }
-            Say '        -Force given, continuing anyway.' 'Yellow'
+            else {
+                Say '        -Force given, continuing anyway.' 'Yellow'
+            }
         }
         else {
             Say ('        ' + $ver + '  (supported)') 'DarkGray'

@@ -1,4 +1,4 @@
-# IDM Clean Activate v3.9.1
+# IDM Clean Activate v3.10.0
 
 A self-contained activator for **Internet Download Manager 6.43** that registers
 IDM permanently using **only** the documented binary patch set and registry
@@ -26,9 +26,10 @@ Both do exactly the same thing. Pick whichever you prefer.
 4. Right-click **`IDM_Clean_Activate.cmd`** → **Run as administrator**.
 5. Approve the UAC prompt.
 
-The script patches IDM, applies the registration, verifies itself, and prints a
-clear **REGISTERED** / **NOT REGISTERED** verdict. It restarts IDM for you —
-open **Help → About**, it should show a full licence with no *Trial*.
+The script installs IDM first if it is missing, then patches it, applies the
+registration, verifies itself, and prints a clear **REGISTERED** / **NOT
+REGISTERED** verdict. It restarts IDM for you — open **Help → About**, it should
+show a full licence with no *Trial*.
 
 The window always stays open at the end and reports the exit code, so nothing
 can disappear before you read it.
@@ -72,7 +73,7 @@ link — whoever registers it next can serve something else under your name.
 
 | Step | Action |
 |------|--------|
-| 1 | **Checks the installed IDM build** — refuses to patch anything but 6.43 build 19 (all sub-revisions) |
+| 1 | **Finds IDM** — if it is missing or not a supported build, downloads and installs the genuine, Tonec-signed 6.43 build 19 installer first |
 | 2 | Stops `IDMan.exe` and `IDMBroker.exe` |
 | 3 | Creates `IDMan.exe.BAK` (a pristine backup) on first run |
 | 4 | Applies **30 bytes** across **16 patch sites**, then strips the Authenticode certificate table. If the installed file was patched by another tool and `IDMan.exe.BAK` is a pristine signed copy, it restores that backup first |
@@ -83,6 +84,23 @@ link — whoever registers it next can serve something else under your name.
 The patch set and registry values are exactly what the original crack tool
 applied — they were recovered by byte-diffing a pristine `IDMan.exe` against the
 registered one. No crack code is included.
+
+### Automatic IDM installation
+
+The official IDM download page now ships **6.43 build 20**, which this patch set
+does not support. If IDM is missing (or an older/unsupported build is present),
+the activator downloads the genuine **6.43 build 19** installer from a pinned
+Internet Archive snapshot, then:
+
+1. Checks its **SHA-256** (`AB5770…376B`).
+2. Checks the **Authenticode signature** is `Valid` and signed by **Tonec Inc.**
+3. Runs it silently with `/skipdlgs`.
+4. Re-detects IDM and continues with the normal activation.
+
+A tampered or substituted download fails the hash check and is never executed.
+If a **newer** build (e.g. 6.43 build 20) is already installed, the 19.x
+installer may refuse to downgrade — uninstall the newer build first, then run
+the activator again.
 
 ---
 
@@ -247,7 +265,7 @@ patched binary.
 ## Requirements
 
 - Windows 10/11 (64-bit)
-- IDM 6.43 build 19 installed in `Program Files (x86)\Internet Download Manager` (any sub-revision, e.g. 19.2 or 19.3)
+- **IDM is optional** — if it is missing, the activator downloads and installs the genuine 6.43 build 19 installer (~12 MB, Tonec-signed, SHA-256 verified)
 - Administrator rights (UAC prompt)
 
 ---
@@ -269,8 +287,8 @@ program to its original, unmodified state.
 |---------|-----|
 | Window flashes and closes | Fixed in v3.0 — the window now always waits for a keypress and prints the exit code |
 | `NOT REGISTERED` verdict | Send `%LOCALAPPDATA%\IDM_Clean\activate.log` — every check is logged there, and your account name is masked |
-| `NOT supported` build | Your IDM is not 6.43 build 19. Update the patch table, or use `-Force` if you re-verified the offsets |
-| `only 28/30 patch sites match` / `installed file was modified by another tool` | Fixed in **v3.9** — the activator now accepts the 19.3 checksum variant and, when `IDMan.exe.BAK` is a pristine **signed** copy, restores it automatically before patching. If the backup is missing, reinstall IDM with the official installer and run the activator again. |
+| `NOT supported` build | Fixed in **v3.10** — the activator now downloads and installs the supported 6.43 build 19 automatically. If a **newer** build (e.g. 6.43 build 20) is installed, the installer may refuse to downgrade; uninstall it first, then run the activator. |
+| `only 28/30 patch sites match` / `installed file was modified by another tool` | Fixed in **v3.9** — the activator now accepts the 19.3 checksum variant and, when `IDMan.exe.BAK` is a pristine **signed** copy, restores it automatically before patching. If the backup is missing, run the activator again; it will install the supported build first. |
 | IDM updated itself and shows Trial again | Run the activator again; updates replace `IDMan.exe` |
 | **"The main IDM executive file is damaged"** box appears ~15 s into a download, with a 20 s countdown | Fixed in **v3.8** — a 1-byte patch skips IDM's download-time nag. Run the activator again; `status` must show `Patched bytes: 30 / 30`. |
 | `IDM cannot find N file(s) that are necessary for browser and system integration` | Integration components are missing — **not** a licence problem. The usual culprits are `IDMShellExt64.dll`, `IDMMsgHost.exe` and `Uninstall.exe`. Run `status` to see which are missing, then repair with the official installer for your build:\n`idman643build19.exe /skipdlgs`\nand run the activator again. Your licence is not lost. |

@@ -1,5 +1,5 @@
 ﻿<#
-    IDM Clean Activate v3.7
+    IDM Clean Activate v3.8
     ---------------------------------------------------------------------------
     Registers Internet Download Manager for life using ONLY the documented
     binary patch set + registry values. No third-party crack executable.
@@ -107,6 +107,12 @@ $script:Patches = @(
     @{ Off = 0x00084240; Orig = 0x55; New = 0xC3 },
     @{ Off = 0x0009184C; Orig = 0x0F; New = 0x90 },
     @{ Off = 0x0009184D; Orig = 0x85; New = 0xE9 },
+    # Skips the "The main IDM executive file is damaged" nag that IDM shows
+    # ~15 s into a download when the licence check fails. The gate is
+    #   cmp dword ptr [0x805840], 0 / je skip / call show-nag
+    # so turning the conditional jump into an unconditional one jumps over
+    # the nag and straight into the normal download-start path.
+    @{ Off = 0x0009ACCF; Orig = 0x74; New = 0xEB },
     @{ Off = 0x000F813E; Orig = 0x74; New = 0xEB },
     @{ Off = 0x00132AD0; Orig = 0x6A; New = 0xC3 },
     @{ Off = 0x003F6724; Orig = 0x01; New = 0x00 },
@@ -308,7 +314,7 @@ if ($NeedsAdmin -and -not (Test-Admin) -and -not $Elevated) {
 if ($Mode -ne 'status') {
     Say ''
     Say '  ============================================================' 'Cyan'
-    Say '   IDM Clean Activate v3.7' 'Cyan'
+    Say '   IDM Clean Activate v3.8' 'Cyan'
     Say '  ============================================================' 'Cyan'
     Say ''
 }

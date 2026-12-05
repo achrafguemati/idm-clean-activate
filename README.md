@@ -1,4 +1,4 @@
-# IDM Clean Activate v3.7
+# IDM Clean Activate v3.8
 
 A self-contained activator for **Internet Download Manager 6.43** that registers
 IDM permanently using **only** the documented binary patch set and registry
@@ -75,7 +75,7 @@ link — whoever registers it next can serve something else under your name.
 | 1 | **Checks the installed IDM build** — refuses to patch anything but 6.43 build 19 |
 | 2 | Stops `IDMan.exe` and `IDMBroker.exe` |
 | 3 | Creates `IDMan.exe.BAK` (a pristine backup) on first run |
-| 4 | Applies **29 bytes** across **15 patch sites**, then strips the Authenticode certificate table |
+| 4 | Applies **30 bytes** across **16 patch sites**, then strips the Authenticode certificate table |
 | 5 | Writes the registration values and sets a best-effort update hint |
 | 6 | Verifies everything, including a live launch of IDM |
 | 7 | Restarts IDM and leaves it running so you can check **Help → About** |
@@ -107,7 +107,7 @@ The activation ends with eight checks, a restart of IDM, and a single verdict:
 
 ```
 [ OK ] IDM build is supported  (6, 43, 19, 2)
-[ OK ] binary patches applied  (29/29)
+[ OK ] binary patches applied  (30/30)
 [ OK ] signature stripped (no tamper flag)  (6724096 bytes)
 [ OK ] FName matches your account  (a***a)
 [ OK ] Registered = 1  (1)
@@ -144,7 +144,7 @@ would corrupt `IDMan.exe`, so the script refuses to run unless the file reports
 Two independent safeguards enforce this:
 
 1. **Build check** — `IDMan.exe` must report `6, 43, 19, ...`.
-2. **Byte check** — every one of the 15 patch sites must contain a byte the
+2. **Byte check** — every one of the 16 patch sites must contain a byte the
    script recognises (the original or the patched value). If even one site is
    unfamiliar, it aborts without writing.
 
@@ -198,6 +198,7 @@ Offsets are relative to the start of the file. Each entry is *original → patch
 | `0x00083440` | `6A` | `C3` | `PUSH` → `RET` |
 | `0x00084240` | `55` | `C3` | `PUSH EBP` → `RET` |
 | `0x0009184C`–`0x0009184D` | `0F 85` | `90 E9` | `JNZ` → `NOP` + `JMP` |
+| `0x0009ACCF` | `74` | `EB` | `JE` → `JMP` — skips the *"main IDM executive file is damaged"* download nag |
 | `0x000F813E` | `74` | `EB` | `JE` → `JMP` |
 | `0x00132AD0` | `6A` | `C3` | `PUSH` → `RET` |
 | `0x003F6724`, `0x003F6728`–`0x003F672B` | `01`, `1E 00 00 00` | `00`, `FF FF FF 7F` | Override trial counter |
@@ -263,6 +264,7 @@ program to its original, unmodified state.
 | `NOT REGISTERED` verdict | Send `%LOCALAPPDATA%\IDM_Clean\activate.log` — every check is logged there, and your account name is masked |
 | `NOT supported` build | Your IDM is not 6.43 build 19. Update the patch table, or use `-Force` if you re-verified the offsets |
 | IDM updated itself and shows Trial again | Run the activator again; updates replace `IDMan.exe` |
+| **"The main IDM executive file is damaged"** box appears ~15 s into a download, with a 20 s countdown | Fixed in **v3.8** — a 1-byte patch skips IDM's download-time nag. Run the activator again; `status` must show `Patched bytes: 30 / 30`. |
 | `IDM cannot find N file(s) that are necessary for browser and system integration` | Integration components are missing — **not** a licence problem. The usual culprits are `IDMShellExt64.dll`, `IDMMsgHost.exe` and `Uninstall.exe`. Run `status` to see which are missing, then repair with the official installer for your build:\n`idman643build19.exe /skipdlgs`\nand run the activator again. Your licence is not lost. |
 | Antivirus blocks the file | The patch modifies a signed binary; add an exclusion or use `restore` |
 

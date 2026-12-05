@@ -441,13 +441,16 @@ switch ($Mode) {
         Say ''
 
         $recognised = 0
+        $origCount = 0
+        $newCount = 0
         $mismatches = @()
         foreach ($p in $script:Patches) {
             $cur = $bytes[$p.Off]
-            if ($cur -eq $p.Orig -or $cur -eq $p.New) { $recognised++ }
+            if ($cur -eq $p.Orig) { $origCount++; $recognised++ }
+            elseif ($cur -eq $p.New) { $newCount++; $recognised++ }
             else { $mismatches += [pscustomobject]@{ Off = $p.Off; Orig = $p.Orig; New = $p.New; Actual = $cur } }
         }
-        Say ('  Patch sites     : ' + $recognised + ' / ' + $script:Patches.Count + ' recognised')
+        Say ('  Patch sites     : ' + $recognised + ' / ' + $script:Patches.Count + ' recognised (original ' + $origCount + ', already patched ' + $newCount + ', unknown ' + $mismatches.Count + ')')
         foreach ($m in $mismatches) {
             Say ('  MISMATCH 0x{0:X6}  expected 0x{1:X2} or 0x{2:X2}, found 0x{3:X2}' -f $m.Off, $m.Orig, $m.New, $m.Actual) 'Yellow'
             $lo = [Math]::Max(0, $m.Off - 8)

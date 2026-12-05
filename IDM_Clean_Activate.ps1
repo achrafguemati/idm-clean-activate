@@ -279,6 +279,45 @@ function Measure-PatchSites {
     return $recognised
 }
 
+# Prints a full, copy-pasteable report for one IDMan.exe file.
+function Write-PatchReport {
+    param([string]$Label, [string]$Path)
+    if (-not $Path -or -not (Test-Path $Path)) {
+        Say ('  ' + $Label + ': not present') 'DarkGray'
+        return
+    }
+    $bytes = [IO.File]::ReadAllBytes($Path)
+    $end = Get-EndOfSections $bytes
+    $ver = Get-IdmVersion $Path
+    $sig = (Get-AuthenticodeSignature -LiteralPath $Path).Status
+
+    Say ('  ' + $Label)
+    Say ('    path        : ' + $Path)
+    Say ('    version     : ' + $ver)
+    Say ('    size        : ' + $bytes.Length + ' bytes (image end ' + $end + ')')
+    Say ('    SHA-256     : ' + (Get-Sha256 $bytes))
+    Say ('    signature   : ' + $sig)
+    if ($bytes.Length -gt 0x159) {
+        Say ('    marker      : 0x158=' + $bytes[0x158].ToString('X2') + '  0x159=' + $bytes[0x159].ToString('X2'))
+    }
+
+    $origCount = 0; $newCount = 0; $mismatches = @()
+    foreach ($p in $script:Patches) {
+        $cur = $bytes[$p.Off]
+        if ($cur -eq $p.Orig) { $origCount++ }
+        elseif ($cur -eq $p.New) { $newCount++ }
+        else { $mismatches += [pscustomobject]@{ Off = $p.Off; Orig = $p.Orig; New = $p.New; Actual = $cur } }
+    }
+    Say ('    patch sites : ' + ($origCount + $newCount) + ' / ' + $script:Patches.Count + ' recognised (original ' + $origCount + ', already patched ' + $newCount + ', unknown ' + $mismatches.Count + ')')
+    foreach ($m in $mismatches) {
+        Say ('    MISMATCH 0x{0:X6}  expected 0x{1:X2} or 0x{2:X2}, found 0x{3:X2}' -f $m.Off, $m.Orig, $m.New, $m.Actual) 'Yellow'
+        $lo = [Math]::Max(0, $m.Off - 8)
+        $hi = [Math]::Min($bytes.Length - 1, $m.Off + 8)
+        Say ('      context : ' + (($bytes[$lo..$hi] | ForEach-Object { $_.ToString('X2') }) -join ' ')) 'DarkGray'
+    }
+    Say ''
+}
+
 # --------------------------------------------------------------------------
 # Elevation
 # --------------------------------------------------------------------------
@@ -421,49 +460,9 @@ switch ($Mode) {
             Fail 'Internet Download Manager was not found.'
             exit 1
         }
-        $bytes = [IO.File]::ReadAllBytes($script:IDMExe)
-        $end = Get-EndOfSections $bytes
-        $ver = Get-IdmVersion $script:IDMExe
-        $sig = (Get-AuthenticodeSignature -LiteralPath $script:IDMExe).Status
-
-        Say ('  IDMan.exe       : ' + $script:IDMExe)
-        Say ('  File version    : ' + $ver)
-        Say ('  Size            : ' + $bytes.Length + ' bytes (image end ' + $end + ')')
-        Say ('  SHA-256         : ' + (Get-Sha256 $bytes))
-        Say ('  Signature       : ' + $sig)
-        if ($script:IDMBak -and (Test-Path $script:IDMBak)) {
-            $bak = [IO.File]::ReadAllBytes($script:IDMBak)
-            Say ('  Backup          : ' + (Get-IdmVersion $script:IDMBak) + ', ' + $bak.Length + ' bytes, SHA-256 ' + (Get-Sha256 $bak))
-        }
-        else {
-            Say '  Backup          : not present'
-        }
-        Say ''
-
-        $recognised = 0
-        $origCount = 0
-        $newCount = 0
-        $mismatches = @()
-        foreach ($p in $script:Patches) {
-            $cur = $bytes[$p.Off]
-            if ($cur -eq $p.Orig) { $origCount++; $recognised++ }
-            elseif ($cur -eq $p.New) { $newCount++; $recognised++ }
-            else { $mismatches += [pscustomobject]@{ Off = $p.Off; Orig = $p.Orig; New = $p.New; Actual = $cur } }
-        }
-        Say ('  Patch sites     : ' + $recognised + ' / ' + $script:Patches.Count + ' recognised (original ' + $origCount + ', already patched ' + $newCount + ', unknown ' + $mismatches.Count + ')')
-        foreach ($m in $mismatches) {
-            Say ('  MISMATCH 0x{0:X6}  expected 0x{1:X2} or 0x{2:X2}, found 0x{3:X2}' -f $m.Off, $m.Orig, $m.New, $m.Actual) 'Yellow'
-            $lo = [Math]::Max(0, $m.Off - 8)
-            $hi = [Math]::Min($bytes.Length - 1, $m.Off + 8)
-            Say ('    context : ' + (($bytes[$lo..$hi] | ForEach-Object { $_.ToString('X2') }) -join ' ')) 'DarkGray'
-        }
-        Say ''
-        if ($mismatches.Count -eq 0) {
-            Say '  RESULT: this binary matches the patch table.' 'Green'
-        }
-        else {
-            Say '  RESULT: copy this output to the developer to add support for this revision.' 'Yellow'
-        }
+        Write-PatchReport 'INSTALLED  IDMan.exe' $script:IDMExe
+        Write-PatchReport 'BACKUP     IDMan.exe.BAK' $script:IDMBak
+        Say '  RESULT: copy this output to the developer to add support for this revision.' 'Yellow'
         exit 0
     }
 

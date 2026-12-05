@@ -1,8 +1,12 @@
 ﻿<#
-    IDM Clean Activate v3.10.0
+    IDM Clean Activate v3.12.0
     ---------------------------------------------------------------------------
     Registers Internet Download Manager for life using ONLY the documented
     binary patch set + registry values. No third-party crack executable.
+
+    Patch sites are found by byte signature, not fixed offsets, so any 6.43
+    build whose code layout matches is supported (19.x, 20.2, and later).
+    If a signature does not match, nothing is written.
 
     Modes:
       activate  (default)  Patch IDMan.exe, apply registry, verify.
@@ -80,10 +84,46 @@ $script:IntegrationFiles = @('IDMShellExt64.dll', 'IDMMsgHost.exe', 'Uninstall.e
 $script:HkcuIdm = 'HKCU:\Software\DownloadManager'
 $script:HklmIdm = 'HKLM:\SOFTWARE\Wow6432Node\Internet Download Manager'
 
-# The patch offsets below are specific to one IDM build. Patching any other
-# build would corrupt IDMan.exe, so activation refuses to run on a mismatch.
-$script:SupportedVersion = '6.43.19'
-$script:SupportedBuild   = '19'
+# The patch engine finds every site by byte signature instead of a fixed file
+# offset. That is what makes it work across 6.43 builds: 19.x, 20.2, and any
+# later build whose code layout still matches. If a signature is not found the
+# engine refuses to write, so an unknown build cannot be corrupted.
+#
+# Each signature is a sequence of hex bytes; "??" matches any byte. Offsets are
+# relative to the start of the match. Count is the number of matches the
+# signature must have - a different count means "not this build" and aborts.
+#
+# Where the patched byte differs from the original, the signature wildcards
+# that byte and the engine accepts only Orig or New at the patch offset.
+$script:PatchSignatures = @(
+    # Six nag-dialog functions (one signature matches two identical copies).
+    # The crack turns each function into an immediate `ret` (6A/55 -> C3).
+    @{ Name = 'nag dialog 1'; Pattern = '?? FF 68 ?? ?? ?? ?? 64 A1 00 00 00 00 50 81 EC 64 01 00 00 A1 ?? ?? ?? ?? 33 C4 89 84 24 60 01 00 00 53 56 A1'; Count = 1; Offsets = @(0); Orig = @(0x6A); New = @(0xC3) },
+    @{ Name = 'nag dialog 2'; Pattern = '?? FF 68 ?? ?? ?? ?? 64 A1 00 00 00 00 50 83 EC 64 A1 ?? ?? ?? ?? 33 C4 89 44 24 60 53 56 A1'; Count = 1; Offsets = @(0); Orig = @(0x6A); New = @(0xC3) },
+    @{ Name = 'nag dialog 3'; Pattern = '?? FF 68 ?? ?? ?? ?? 64 A1 00 00 00 00 50 81 EC 64 01 00 00 A1 ?? ?? ?? ?? 33 C4 89 84 24 60 01 00 00 53 56 57 A1'; Count = 1; Offsets = @(0); Orig = @(0x6A); New = @(0xC3) },
+    @{ Name = 'nag dialog 4'; Pattern = '?? FF 68 ?? ?? ?? ?? 64 A1 00 00 00 00 50 81 EC C4 01 00 00 A1 ?? ?? ?? ?? 33 C4 89 84 24 C0 01 00 00 53 55 56 57 A1'; Count = 2; Offsets = @(0); Orig = @(0x6A); New = @(0xC3) },
+    @{ Name = 'nag dialog 5'; Pattern = '?? 8B EC 83 E4 F8 6A FF 68 ?? ?? ?? ?? 64 A1 00 00 00 00 50 81 EC CC 01 00 00 A1 ?? ?? ?? ?? 33 C4 89 84 24 C4 01 00 00 56 57 A1'; Count = 1; Offsets = @(0); Orig = @(0x55); New = @(0xC3) },
+    @{ Name = 'nag dialog 6'; Pattern = '?? FF 68 ?? ?? ?? ?? 64 A1 00 00 00 00 50 83 EC 2C A1 ?? ?? ?? ?? 33 C4 89 44 24 28 53 56 57 A1'; Count = 1; Offsets = @(0); Orig = @(0x6A); New = @(0xC3) },
+
+    # Trial-state test: `test eax,eax / jnz` -> `xor eax,eax / jnz` (never taken).
+    @{ Name = 'trial state'; Pattern = '?? C0 0F 85 ?? ?? ?? ?? C6 85 4F F5 FF FF 01'; Count = 1; Offsets = @(0); Orig = @(0x85); New = @(0x33) },
+
+    # Licence counter: `and eax,0xF / add eax,0xF` -> `mov eax,0x7FFFFFFF / nop`.
+    @{ Name = 'licence counter'; Pattern = '83 E0 0F 83 C0 0F A3'; PatchedPattern = 'B8 FF FF FF 7F 90 A3'; Count = 1; Offsets = @(0,1,2,3,4,5); Orig = @(0x83,0xE0,0x0F,0x83,0xC0,0x0F); New = @(0xB8,0xFF,0xFF,0xFF,0x7F,0x90) },
+
+    # Two copies of a registration check: `je +0x2A` -> `jmp +0x2A`.
+    @{ Name = 'registration check'; Pattern = '84 C0 ?? 2A 80 7C 24 07 00 75 23'; Count = 2; Offsets = @(2); Orig = @(0x74); New = @(0xEB) },
+
+    # Trial-expired branch: `jnz rel32` -> `nop / jmp rel32` (always taken).
+    @{ Name = 'trial branch'; Pattern = '2B C2 83 F8 02 ?? ?? ?? ?? ?? ?? E8 ?? ?? ?? ?? 85 C0 0F 85 ?? ?? ?? ?? 8D 8D C4 FE 01 00'; Count = 1; Offsets = @(5,6); Orig = @(0x0F,0x85); New = @(0x90,0xE9) },
+
+    # Download nag: `cmp [..],0 / je +0x0D` -> `jmp +0x0D`.
+    @{ Name = 'download nag'; Pattern = '83 3D ?? ?? ?? ?? 00 ?? 0D E8 ?? ?? ?? ?? 85 C0 0F 84'; Count = 1; Offsets = @(7); Orig = @(0x74); New = @(0xEB) },
+
+    # Trial counter pair (current, maximum) in .data: 1/30 -> 0/INT_MAX.
+    @{ Name = 'trial counter'; Pattern = '01 00 00 00 1E 00 00 00'; PatchedPattern = '00 00 00 00 FF FF FF 7F'; Count = 1; Offsets = @(0,4,5,6,7); Orig = @(0x01,0x1E,0x00,0x00,0x00); New = @(0x00,0xFF,0xFF,0xFF,0x7F) }
+)
+$script:SiteCount = 30
 
 # IDM re-checks for updates every 2 weeks. There is no documented switch to
 # disable it, so the only practical defence is to notice when the file has been
@@ -92,61 +132,16 @@ $script:SupportedBuild   = '19'
 # because its effect could not be verified.
 $script:FarFutureDate = '12/31/99'
 
-# The official download page now ships 6.43 build 20, which this patch table
-# does not support. These are pinned Internet Archive copies of the genuine,
-# Tonec-signed 6.43 build 19 installer (byte-identical to the local one used
-# to derive the patch table). SHA-256 and Authenticode are verified before it
-# is executed, so a tampered or substituted download is rejected.
+# Pinned Internet Archive copy of the genuine, Tonec-signed 6.43 build 19
+# installer, used as a known-good fallback when IDM is missing or its code
+# layout is not recognised. SHA-256 and Authenticode are verified before it is
+# executed, so a tampered or substituted download is rejected.
 $script:InstallerSha256 = 'AB577063D4D157CACF126D38DB237886493E5888A3E1E259DFB72E95B297376B'
 $script:InstallerUrls = @(
     'https://web.archive.org/web/20261130233127id_/https://download.internetdownloadmanager.com/idman643build19.exe',
     'https://web.archive.org/web/20261128162517id_/https://download.internetdownloadmanager.com/idman643build19.exe'
 )
 $script:InstallerFile = Join-Path $WorkDir 'idman643build19.exe'
-
-# offset -> @(original, patched). Ground truth extracted by byte-diffing the
-# pristine IDMan.exe.BAK against the known-good registered IDMan.exe.
-$script:Patches = @(
-    # 0x158/0x159 are the low word of the PE optional-header CheckSum field.
-    # The original crack normalises it to 87 E5; IDM does not verify it (the
-    # known-good file's value does not match a real checksum recomputation).
-    # Revision 3 (6,43,19,3) ships E2 8E there instead of 5B FE.
-    @{ Off = 0x000158; Orig = 0x5B; New = 0x87; Alt = @(0xE2) },
-    @{ Off = 0x000159; Orig = 0xFE; New = 0xE5; Alt = @(0x8E) },
-    @{ Off = 0x000199; Orig = 0x9A; New = 0x00 },
-    @{ Off = 0x00019A; Orig = 0x66; New = 0x00 },
-    @{ Off = 0x00019C; Orig = 0x70; New = 0x00 },
-    @{ Off = 0x00019D; Orig = 0x29; New = 0x00 },
-    @{ Off = 0x0002D53D; Orig = 0x85; New = 0x33 },
-    @{ Off = 0x0004C4F0; Orig = 0x83; New = 0xB8 },
-    @{ Off = 0x0004C4F1; Orig = 0xE0; New = 0xFF },
-    @{ Off = 0x0004C4F2; Orig = 0x0F; New = 0xFF },
-    @{ Off = 0x0004C4F3; Orig = 0x83; New = 0xFF },
-    @{ Off = 0x0004C4F4; Orig = 0xC0; New = 0x7F },
-    @{ Off = 0x0004C4F5; Orig = 0x0F; New = 0x90 },
-    @{ Off = 0x000545B8; Orig = 0x74; New = 0xEB },
-    @{ Off = 0x00074C20; Orig = 0x6A; New = 0xC3 },
-    @{ Off = 0x000756C0; Orig = 0x6A; New = 0xC3 },
-    @{ Off = 0x0007B9D0; Orig = 0x6A; New = 0xC3 },
-    @{ Off = 0x0007C820; Orig = 0x6A; New = 0xC3 },
-    @{ Off = 0x00083440; Orig = 0x6A; New = 0xC3 },
-    @{ Off = 0x00084240; Orig = 0x55; New = 0xC3 },
-    @{ Off = 0x0009184C; Orig = 0x0F; New = 0x90 },
-    @{ Off = 0x0009184D; Orig = 0x85; New = 0xE9 },
-    # Skips the "The main IDM executive file is damaged" nag that IDM shows
-    # ~15 s into a download when the licence check fails. The gate is
-    #   cmp dword ptr [0x805840], 0 / je skip / call show-nag
-    # so turning the conditional jump into an unconditional one jumps over
-    # the nag and straight into the normal download-start path.
-    @{ Off = 0x0009ACCF; Orig = 0x74; New = 0xEB },
-    @{ Off = 0x000F813E; Orig = 0x74; New = 0xEB },
-    @{ Off = 0x00132AD0; Orig = 0x6A; New = 0xC3 },
-    @{ Off = 0x003F6724; Orig = 0x01; New = 0x00 },
-    @{ Off = 0x003F6728; Orig = 0x1E; New = 0xFF },
-    @{ Off = 0x003F6729; Orig = 0x00; New = 0xFF },
-    @{ Off = 0x003F672A; Orig = 0x00; New = 0xFF },
-    @{ Off = 0x003F672B; Orig = 0x00; New = 0x7F }
-)
 
 # --------------------------------------------------------------------------
 # Helpers
@@ -233,13 +228,15 @@ function Test-PatchByte {
     return $false
 }
 
-# Applies the patch table + strips the Authenticode certificate table.
+# Applies the patch plan + strips the Authenticode certificate table.
 # Returns a small report object.
 function Invoke-PatchBytes {
-    param([byte[]]$Bytes)
+    param([byte[]]$Bytes, $Patches)
+
+    if (-not $Patches) { throw 'No patch plan supplied.' }
 
     $already = 0; $changed = 0; $unexpected = 0
-    foreach ($p in $script:Patches) {
+    foreach ($p in $Patches) {
         $cur = $Bytes[$p.Off]
         if ($cur -eq $p.New) { $already++; continue }
         if (-not (Test-PatchByte $p $cur)) { $unexpected++ }
@@ -286,17 +283,108 @@ function Get-IdmVersion {
     catch { return $null }
 }
 
-# Returns $true when the on-disk build matches the one these offsets target.
-function Test-SupportedVersion {
-    param([string]$VersionString)
-    if (-not $VersionString) { return $false }
-    return ($VersionString -match '^\s*6,\s*43,\s*19(,\s*\d+)?\s*$')
+# Finds every match of a hex signature in a Latin-1 view of the binary.
+# "??" matches any single byte. Regex keeps the scan fast enough for a ~7 MB
+# image while the signatures stay readable.
+function Find-PatternOffsets {
+    param([string]$Text, [string]$Pattern)
+    $sb = New-Object System.Text.StringBuilder
+    foreach ($tok in $Pattern.Split(' ')) {
+        if ($tok -eq '??') { [void]$sb.Append('[\s\S]') }
+        else { [void]$sb.Append('\x' + $tok) }
+    }
+    $rx = New-Object System.Text.RegularExpressions.Regex(
+        $sb.ToString(),
+        [System.Text.RegularExpressions.RegexOptions]::Singleline)
+    $hits = New-Object System.Collections.ArrayList
+    foreach ($m in $rx.Matches($Text)) { [void]$hits.Add($m.Index) }
+    return @($hits)
 }
 
-# Downloads, verifies and silently installs the supported 6.43 build 19.
-# Used when IDM is missing or an older/unsupported build is installed.
+# Discovers every patch site in $Bytes. Returns:
+#   Entries - the byte patches (Off/Orig/New/Site)
+#   Missing - signatures that did not match exactly (build not recognised)
+#   Bad     - sites whose current byte is neither original nor patched
+#   Total   - number of byte patches
+# Nothing is written here; callers refuse to patch unless Missing and Bad are
+# both empty.
+function Get-PatchPlan {
+    param([byte[]]$Bytes)
+
+    $plan    = New-Object System.Collections.ArrayList
+    $missing = New-Object System.Collections.ArrayList
+    $bad     = New-Object System.Collections.ArrayList
+
+    if (-not $Bytes -or $Bytes.Length -lt 0x200) {
+        [void]$missing.Add('file is too small to be a PE image')
+        return [pscustomobject]@{ Entries = @(); Missing = @($missing); Bad = @($bad); Total = 0 }
+    }
+
+    $peOff = [BitConverter]::ToInt32($Bytes, 0x3C)
+    if ($peOff -lt 0x40 -or ($peOff + 0x100) -gt $Bytes.Length) {
+        [void]$missing.Add('invalid PE header')
+        return [pscustomobject]@{ Entries = @(); Missing = @($missing); Bad = @($bad); Total = 0 }
+    }
+    $opt = $peOff + 24
+
+    # PE optional-header CheckSum low word -> 87 E5. This is the marker the
+    # known-good registered file carries; IDM does not verify the checksum.
+    foreach ($pair in @(@(0x40, 0x87), @(0x41, 0xE5))) {
+        $off = $opt + $pair[0]
+        [void]$plan.Add(@{ Off = $off; Orig = $Bytes[$off]; New = [byte]$pair[1]; Site = 'checksum' })
+    }
+
+    # Certificate Table data-directory entry -> zero. The middle four bytes
+    # hold the file offset and size; both always fit in 24 bits for an IDM
+    # install, so the other four bytes are already zero.
+    $cert = $opt + 0x60 + 32
+    foreach ($delta in @(1, 2, 4, 5)) {
+        $off = $cert + $delta
+        [void]$plan.Add(@{ Off = $off; Orig = $Bytes[$off]; New = [byte]0; Site = 'certificate-table' })
+    }
+
+    $text = [Text.Encoding]::GetEncoding(28591).GetString($Bytes)
+
+    foreach ($sig in $script:PatchSignatures) {
+        $hits = @(Find-PatternOffsets $text $sig.Pattern)
+        if ($hits.Count -eq 0 -and $sig.ContainsKey('PatchedPattern') -and $sig.PatchedPattern) {
+            $hits = @(Find-PatternOffsets $text $sig.PatchedPattern)
+        }
+        if ($hits.Count -ne $sig.Count) {
+            [void]$missing.Add(('{0} (found {1}, expected {2})' -f $sig.Name, $hits.Count, $sig.Count))
+            continue
+        }
+        foreach ($h in $hits) {
+            for ($i = 0; $i -lt $sig.Offsets.Count; $i++) {
+                $off = $h + $sig.Offsets[$i]
+                if ($off -lt 0 -or $off -ge $Bytes.Length) {
+                    [void]$bad.Add(('{0} outside the file' -f $sig.Name))
+                    continue
+                }
+                $cur  = $Bytes[$off]
+                $orig = [byte]$sig.Orig[$i]
+                $new  = [byte]$sig.New[$i]
+                if ($cur -ne $orig -and $cur -ne $new) {
+                    [void]$bad.Add(('{0} at 0x{1:X6}: found 0x{2:X2}, expected 0x{3:X2} or 0x{4:X2}' -f $sig.Name, $off, $cur, $orig, $new))
+                }
+                [void]$plan.Add(@{ Off = $off; Orig = $orig; New = $new; Site = $sig.Name })
+            }
+        }
+    }
+
+    [pscustomobject]@{
+        Entries = @($plan)
+        Missing = @($missing)
+        Bad     = @($bad)
+        Total   = $plan.Count
+    }
+}
+
+# Downloads, verifies and silently installs the known-good 6.43 build 19.
+# Used as a fallback when IDM is missing or the current build's code layout is
+# not recognised by the signature engine.
 function Install-Idm {
-    Say '  Downloading the supported IDM 6.43 build 19 installer ...' 'Yellow'
+    Say '  Downloading the known-good IDM 6.43 build 19 installer ...' 'Yellow'
     Say ('  Target : ' + $script:InstallerFile) 'DarkGray'
 
     $ok = $false
@@ -346,27 +434,29 @@ function Get-MissingIntegrationFiles {
     return $missing
 }
 
-# Counts how many patch sites still hold a byte we recognise (original or
-# already-patched). Anything less means this is a different build.
+# Counts how many plan entries hold a recognised byte (original or patched).
 function Measure-PatchSites {
-    param([byte[]]$Bytes)
+    param([byte[]]$Bytes, $Plan)
+    if (-not $Plan) { return 0 }
     $recognised = 0
-    foreach ($p in $script:Patches) {
+    foreach ($p in $Plan.Entries) {
         if (Test-PatchByte $p $Bytes[$p.Off]) { $recognised++ }
     }
     return $recognised
 }
 
-# True when the backup is a pristine, signed IDM build this table understands.
-# A file patched by any tool loses its Authenticode signature, so Valid +
-# all sites recognised is a strong "safe to restore" signal.
+# True when the backup is a pristine, signed IDM build the engine understands.
+# A file patched by any tool loses its Authenticode signature, so Valid + a
+# complete plan + all sites at their original bytes is a strong "safe to
+# restore" signal.
 function Test-PristineBackup {
     param([string]$Path)
     if (-not $Path -or -not (Test-Path $Path)) { return $false }
-    if (-not (Test-SupportedVersion (Get-IdmVersion $Path))) { return $false }
     if ((Get-AuthenticodeSignature -LiteralPath $Path).Status -ne 'Valid') { return $false }
     $bytes = [IO.File]::ReadAllBytes($Path)
-    return ((Measure-PatchSites $bytes) -eq $script:Patches.Count)
+    $plan = Get-PatchPlan $bytes
+    if ($plan.Missing.Count -gt 0 -or $plan.Bad.Count -gt 0) { return $false }
+    return ((Measure-PatchSites $bytes $plan) -eq $plan.Total)
 }
 
 # Prints a full, copy-pasteable report for one IDMan.exe file.
@@ -379,6 +469,7 @@ function Write-PatchReport {
     $bytes = [IO.File]::ReadAllBytes($Path)
     $end = Get-EndOfSections $bytes
     $ver = Get-IdmVersion $Path
+    $plan = Get-PatchPlan $bytes
     $sig = (Get-AuthenticodeSignature -LiteralPath $Path).Status
 
     Say ('  ' + $Label)
@@ -392,14 +483,22 @@ function Write-PatchReport {
         Say ('    marker      : 0x158=' + $bytes[0x158].ToString('X2') + '  0x159=' + $bytes[0x159].ToString('X2'))
     }
 
+    if ($plan.Missing.Count -gt 0) {
+        Say ('    patch sites : not recognised for this build (' + $plan.Total + ' / ' + $script:SiteCount + ' bytes found)') 'Yellow'
+        foreach ($m in $plan.Missing) { Say ('      missing   : ' + $m) 'Yellow' }
+        foreach ($b in $plan.Bad) { Say ('      bad       : ' + $b) 'Yellow' }
+        Say ''
+        return
+    }
+
     $origCount = 0; $newCount = 0; $mismatches = @()
-    foreach ($p in $script:Patches) {
+    foreach ($p in $plan.Entries) {
         $cur = $bytes[$p.Off]
         if ($cur -eq $p.New) { $newCount++ }
         elseif (Test-PatchByte $p $cur) { $origCount++ }
         else { $mismatches += [pscustomobject]@{ Off = $p.Off; Orig = $p.Orig; New = $p.New; Actual = $cur } }
     }
-    Say ('    patch sites : ' + ($origCount + $newCount) + ' / ' + $script:Patches.Count + ' recognised (original ' + $origCount + ', already patched ' + $newCount + ', unknown ' + $mismatches.Count + ')')
+    Say ('    patch sites : ' + ($origCount + $newCount) + ' / ' + $plan.Total + ' recognised (original ' + $origCount + ', already patched ' + $newCount + ', unknown ' + $mismatches.Count + ')')
     foreach ($m in $mismatches) {
         Say ('    MISMATCH 0x{0:X6}  expected 0x{1:X2} or 0x{2:X2}, found 0x{3:X2}' -f $m.Off, $m.Orig, $m.New, $m.Actual) 'Yellow'
         $lo = [Math]::Max(0, $m.Off - 8)
@@ -444,7 +543,7 @@ if ($NeedsAdmin -and -not (Test-Admin) -and -not $Elevated) {
 if ($Mode -ne 'status') {
     Say ''
     Say '  ============================================================' 'Cyan'
-    Say '   IDM Clean Activate v3.10.0' 'Cyan'
+    Say '   IDM Clean Activate v3.12.0' 'Cyan'
     Say '  ============================================================' 'Cyan'
     Say ''
 }
@@ -464,8 +563,9 @@ switch ($Mode) {
         Say '  diag       Show which patch sites differ on this IDM build' 'Gray'
         Say '  watch      Watch IDMan.exe for 2 minutes and report changes' 'Gray'
         Say ''
-        Say '  -Force     Patch even if the IDM build is not the supported one' 'Yellow'
-        Say '             (only if you know the offsets still apply)' 'DarkGray'
+        Say '  -Force     Skip the automatic fallback install when the patch' 'Yellow'
+        Say '             signatures do not match this build (never writes an' 'DarkGray'
+        Say '             unrecognised binary; it still refuses in that case)' 'DarkGray'
         exit 0
     }
 
@@ -476,17 +576,18 @@ switch ($Mode) {
         }
         $bytes = [IO.File]::ReadAllBytes($script:IDMExe)
         $end = Get-EndOfSections $bytes
-        $patched = 0
-        foreach ($p in $script:Patches) { if ($bytes[$p.Off] -eq $p.New) { $patched++ } }
-        $sig = (Get-AuthenticodeSignature -LiteralPath $script:IDMExe).Status
         $ver = Get-IdmVersion $script:IDMExe
-        $supported = Test-SupportedVersion $ver
+        $plan = Get-PatchPlan $bytes
+        $supported = ($plan.Missing.Count -eq 0 -and $plan.Bad.Count -eq 0)
+        $patched = 0
+        if ($supported) { foreach ($p in $plan.Entries) { if ($bytes[$p.Off] -eq $p.New) { $patched++ } } }
+        $sig = (Get-AuthenticodeSignature -LiteralPath $script:IDMExe).Status
         $lstCheck = Get-RegValue $script:HkcuIdm 'LstCheck'
 
         Say ('  IDM folder      : ' + $script:IDMDir)
-        Say ('  IDMan.exe build : ' + $ver + $(if ($supported) { '  (supported)' } else { '  (NOT supported)' }))
+        Say ('  IDMan.exe build : ' + $ver + $(if ($supported) { '  (signatures matched)' } else { '  (NOT recognised)' }))
         Say ('  IDMan.exe size  : ' + $bytes.Length + ' bytes (image end ' + $end + ')')
-        Say ('  Patched bytes   : ' + $patched + ' / ' + $script:Patches.Count)
+        Say ('  Patched bytes   : ' + $(if ($supported) { "$patched / $($plan.Total)" } else { 'n/a - signatures did not match' }))
         Say ('  Signature       : ' + $sig)
         Say ('  FName           : ' + (Mask-Name (Get-RegValue $script:HkcuIdm 'FName')) + '  (your Windows account)')
         Say ('  LName           : ' + (Get-RegValue $script:HkcuIdm 'LName'))
@@ -502,12 +603,12 @@ switch ($Mode) {
             Say ('  Integration     : MISSING ' + $missingIntegration.Count + ' - ' + ($missingIntegration -join ', ')) 'Yellow'
         }
         Say ''
-        if ($patched -eq $script:Patches.Count -and $bytes.Length -eq $end) {
+        if ($supported -and $patched -eq $plan.Total -and $bytes.Length -eq $end) {
             Say '  VERDICT: binary is patched. Start IDM and check Help -> About.' 'Green'
         }
         elseif (-not $supported) {
-            Say '  VERDICT: this IDM build is not supported by the patch set.' 'Red'
-            Say '           Run "restore" then update the patch table for your build.' 'Gray'
+            Say '  VERDICT: this build''s code layout is not recognised (nothing was changed).' 'Red'
+            Say '           Run "diag" and send the output to add support for this build.' 'Gray'
         }
         else {
             Say '  VERDICT: binary is NOT fully patched. Run with no options to activate.' 'Yellow'
@@ -529,21 +630,31 @@ switch ($Mode) {
         if (-not (Test-Path $script:IDMExe)) { Fail 'IDMan.exe not found.'; exit 1 }
 
         Say '  Applying patch engine to IDMan.exe.BAK ...'
+        $bakVer = Get-IdmVersion $script:IDMBak
         $bak = [IO.File]::ReadAllBytes($script:IDMBak)
-        $res = Invoke-PatchBytes -Bytes $bak
+        $plan = Get-PatchPlan $bak
+        if ($plan.Missing.Count -gt 0 -or $plan.Bad.Count -gt 0) {
+            Fail ('The backup build is not recognised: ' + $bakVer)
+            foreach ($m in $plan.Missing) { Say ('        missing: ' + $m) 'Yellow' }
+            foreach ($b in $plan.Bad) { Say ('        bad    : ' + $b) 'Yellow' }
+            exit 1
+        }
+        $res = Invoke-PatchBytes -Bytes $bak -Patches $plan.Entries
         $mine = Get-Sha256 $res.Bytes
         $live = Get-Sha256 ([IO.File]::ReadAllBytes($script:IDMExe))
+        $liveVer = Get-IdmVersion $script:IDMExe
 
+        Say ('  backup build    : ' + $bakVer + '  (plan ' + $plan.Total + ' bytes)')
         Say ('  patches applied : ' + $res.Changed + ' (already ' + $res.Already + ', unexpected ' + $res.Unexpected + ')')
         Say ('  truncated       : ' + $res.Truncated + ' -> ' + $res.Bytes.Length + ' bytes')
         Say ('  computed sha256 : ' + $mine)
-        Say ('  live IDMan.exe  : ' + $live)
+        Say ('  live IDMan.exe  : ' + $live + '  (' + $liveVer + ')')
         Say ''
         if ($mine -eq $live) {
             Say '  SELFTEST PASSED - patch engine is byte-identical to the known-good file.' 'Green'
             exit 0
         }
-        Say '  SELFTEST: hashes differ (expected if IDM version changed).' 'Yellow'
+        Say '  SELFTEST: hashes differ (expected if the live build differs from the backup).' 'Yellow'
         exit 1
     }
 
@@ -605,7 +716,20 @@ switch ($Mode) {
                     '33 B7' { 'other tool' }
                     'E2 8E' { 'pristine 19.3' }
                     '5B FE' { 'pristine 19.2' }
-                    default { 'unknown' }
+                    '32 3E' { 'pristine 20.2' }
+                    default { $null }
+                }
+                if (-not $label) {
+                    $plan = Get-PatchPlan $b
+                    if ($plan.Missing.Count -gt 0 -or $plan.Bad.Count -gt 0) {
+                        $label = 'unknown layout'
+                    }
+                    else {
+                        $done = @($plan.Entries | Where-Object { $b[$_.Off] -eq $_.New }).Count
+                        $label = if ($done -eq $plan.Total) { 'our patch' }
+                                 elseif ($done -eq 0) { 'pristine (signatures matched)' }
+                                 else { "partially patched ($done/$($plan.Total))" }
+                    }
                 }
                 Say ('  {0}  size={1}  marker={2} ({3})  modified={4}' -f (Get-Date -Format 'HH:mm:ss'), $b.Length, $marker, $label, $item.LastWriteTime.ToString('HH:mm:ss')) 'Yellow'
                 $lastStamp = $item.LastWriteTime
@@ -638,7 +762,7 @@ switch ($Mode) {
         # 0. Install IDM if it is missing -----------------------------------
         if (-not $script:IDMExe -or -not (Test-Path $script:IDMExe)) {
             Say '  [0/7] Internet Download Manager not found.' 'Yellow'
-            Say '        Installing the supported build first ...' 'Yellow'
+            Say '        Installing the known-good 6.43 build 19 first ...' 'Yellow'
             try {
                 Install-Idm
                 Say ('        installed: ' + $script:IDMExe) 'DarkGray'
@@ -650,37 +774,67 @@ switch ($Mode) {
             Say ''
         }
 
-        # 1. Version check -------------------------------------------------
-        Say '  [1/7] Checking IDM version ...'
+        # 1. Detect the code layout ---------------------------------------
+        Say '  [1/7] Detecting the patch sites ...'
         $ver = Get-IdmVersion $script:IDMExe
-        $supported = Test-SupportedVersion $ver
-        if (-not $supported) {
+        $bytes = [IO.File]::ReadAllBytes($script:IDMExe)
+        $plan = Get-PatchPlan $bytes
+        $supported = ($plan.Missing.Count -eq 0 -and $plan.Bad.Count -eq 0)
+
+        if ($supported) {
+            Say ('        ' + $ver + '  (signatures matched, ' + $plan.Total + ' bytes)') 'DarkGray'
+        }
+        else {
             Say ('        installed build : ' + $ver) 'Yellow'
-            Say  '        supported build : 6.43.19 (build 19)' 'Yellow'
-            if (-not $Force) {
+            Say  '        patch signatures did not match this build:' 'Yellow'
+            foreach ($m in $plan.Missing) { Say ('          missing: ' + $m) 'Yellow' }
+            foreach ($b in $plan.Bad)     { Say ('          bad    : ' + $b) 'Yellow' }
+            Say ''
+
+            # If another tool modified the live file, our own signed backup
+            # is the trustworthy source. Only restore a backup of the same
+            # build, so this never silently downgrades.
+            $bakVer = if (Test-Path $script:IDMBak) { Get-IdmVersion $script:IDMBak } else { $null }
+            if ($bakVer -and $bakVer -eq $ver -and (Test-PristineBackup $script:IDMBak)) {
+                Say '        installed file was modified by another tool.' 'Yellow'
+                Say '        restoring the pristine, signed backup first ...' 'Yellow'
+                Copy-Item -LiteralPath $script:IDMBak -Destination $script:IDMExe -Force
+                $bytes = [IO.File]::ReadAllBytes($script:IDMExe)
+                $plan = Get-PatchPlan $bytes
+                $supported = ($plan.Missing.Count -eq 0 -and $plan.Bad.Count -eq 0)
+                if ($supported) {
+                    Say ('        restored: ' + $plan.Total + ' patch bytes recognised') 'DarkGray'
+                }
+            }
+
+            # Last resort: install the known-good build, unless -Force says
+            # not to touch the installed version.
+            if (-not $supported -and -not $Force) {
                 Say ''
-                Say '  This activator only patches IDM 6.43 build 19.' 'Red'
-                Say '  Installing the supported build now ...' 'Yellow'
+                Say '        Installing the known-good 6.43 build 19 ...' 'Yellow'
                 try {
                     Install-Idm
                     $ver = Get-IdmVersion $script:IDMExe
-                    $supported = Test-SupportedVersion $ver
-                    if (-not $supported) {
-                        throw ('Installed build is still ' + $ver)
-                    }
-                    Say ('        installed: ' + $ver) 'DarkGray'
+                    $bytes = [IO.File]::ReadAllBytes($script:IDMExe)
+                    $plan = Get-PatchPlan $bytes
+                    $supported = ($plan.Missing.Count -eq 0 -and $plan.Bad.Count -eq 0)
+                    if (-not $supported) { throw ('Installed build is still not recognised: ' + $ver) }
+                    Say ('        installed: ' + $ver + '  (' + $plan.Total + ' patch bytes)') 'DarkGray'
                 }
                 catch {
-                    Fail ('Could not install the supported build: ' + $_.Exception.Message)
+                    Fail ('Could not install a recognised build: ' + $_.Exception.Message)
+                    Say '  Nothing was written to IDMan.exe.' 'Gray'
                     exit 1
                 }
             }
-            else {
-                Say '        -Force given, continuing anyway.' 'Yellow'
+
+            if (-not $supported) {
+                Say ''
+                Say '  This build''s code layout is not recognised.' 'Red'
+                Say '  Refusing to patch: writing here could corrupt IDMan.exe.' 'Red'
+                Say '  No files were changed. Run "diag" and send the output to add support.' 'Gray'
+                exit 1
             }
-        }
-        else {
-            Say ('        ' + $ver + '  (supported)') 'DarkGray'
         }
         Say ''
 
@@ -692,9 +846,29 @@ switch ($Mode) {
 
         # 3. Backup --------------------------------------------------------
         Say '  [3/7] Checking backup ...'
-        if (-not (Test-Path $script:IDMBak)) {
-            Copy-Item -LiteralPath $script:IDMExe -Destination $script:IDMBak -Force
-            Say ('        created ' + $script:IDMBak) 'DarkGray'
+        $bakVer = if (Test-Path $script:IDMBak) { Get-IdmVersion $script:IDMBak } else { $null }
+        if ($bakVer -and $bakVer -ne $ver) {
+            $safe = ($bakVer -replace '[^0-9]', '')
+            $archive = $script:IDMBak + '.' + $safe
+            if (Test-Path $archive) {
+                Remove-Item -LiteralPath $script:IDMBak -Force
+                Say ('        old backup for ' + $bakVer + ' already archived') 'DarkGray'
+            }
+            else {
+                Move-Item -LiteralPath $script:IDMBak -Destination $archive -Force
+                Say ('        kept backup for ' + $bakVer + ' as ' + (Split-Path $archive -Leaf)) 'DarkGray'
+            }
+            $bakVer = $null
+        }
+        if (-not $bakVer) {
+            if (Test-PristineBackup $script:IDMExe) {
+                Copy-Item -LiteralPath $script:IDMExe -Destination $script:IDMBak -Force
+                Say ('        created backup for ' + $ver) 'DarkGray'
+            }
+            else {
+                Say '        no pristine backup for this build (installed file is modified).' 'Yellow'
+                Say '        continuing without an automatic restore point.' 'Gray'
+            }
         }
         else {
             Say '        backup already present.' 'DarkGray'
@@ -705,37 +879,14 @@ switch ($Mode) {
         Say '  [4/7] Patching IDMan.exe ...'
         $bytes = [IO.File]::ReadAllBytes($script:IDMExe)
         $before = $bytes.Length
-
-        # Safety net: every patch site must hold a byte we recognise.
-        $recognised = Measure-PatchSites $bytes
-        if ($recognised -lt $script:Patches.Count -and -not $Force) {
-            # If another tool already patched the installed file, the signed
-            # backup is the trustworthy source. Restore it automatically when
-            # it is pristine (Valid signature + every site recognised).
-            if (Test-PristineBackup $script:IDMBak) {
-                Say '        installed file was modified by another tool.' 'Yellow'
-                Say '        restoring the pristine, signed backup first ...' 'Yellow'
-                Copy-Item -LiteralPath $script:IDMBak -Destination $script:IDMExe -Force
-                $bytes = [IO.File]::ReadAllBytes($script:IDMExe)
-                $before = $bytes.Length
-                $recognised = Measure-PatchSites $bytes
-                Say ('        restored: ' + $recognised + '/' + $script:Patches.Count + ' sites recognised') 'DarkGray'
-            }
-        }
-        if ($recognised -lt $script:Patches.Count -and -not $Force) {
-            Say ('        only ' + $recognised + '/' + $script:Patches.Count + ' patch sites match this build') 'Red'
-            foreach ($p in $script:Patches) {
-                $cur = $bytes[$p.Off]
-                if (-not (Test-PatchByte $p $cur)) {
-                    Say ('        differs at 0x{0:X6}: expected 0x{1:X2} or 0x{2:X2}, found 0x{3:X2}' -f $p.Off, $p.Orig, $p.New, $cur) 'Yellow'
-                }
-            }
-            Say '        refusing to patch - this is not the expected IDM build.' 'Red'
-            Say '        Run "diag" and send the output to add support for this build.' 'Gray'
+        $plan = Get-PatchPlan $bytes
+        if ($plan.Missing.Count -gt 0 -or $plan.Bad.Count -gt 0) {
+            Say '        the file changed while preparing the patch; re-run the activator.' 'Red'
+            Say '        Nothing was written.' 'Gray'
             exit 1
         }
 
-        $res = Invoke-PatchBytes -Bytes $bytes
+        $res = Invoke-PatchBytes -Bytes $bytes -Patches $plan.Entries
 
         if ($res.Changed -eq 0 -and -not $res.Truncated) {
             Say '        already patched - no changes needed.' 'DarkGray'
@@ -781,10 +932,14 @@ switch ($Mode) {
 
         $disk = [IO.File]::ReadAllBytes($script:IDMExe)
         $diskEnd = Get-EndOfSections $disk
+        $verifyPlan = Get-PatchPlan $disk
+        $planOk = ($verifyPlan.Missing.Count -eq 0 -and $verifyPlan.Bad.Count -eq 0)
         $goodBytes = 0
-        foreach ($p in $script:Patches) { if ($disk[$p.Off] -eq $p.New) { $goodBytes++ } }
-        [void]$checks.Add(@{ Name = 'IDM build is supported'; Ok = $supported; Detail = "$ver" })
-        [void]$checks.Add(@{ Name = 'binary patches applied'; Ok = ($goodBytes -eq $script:Patches.Count); Detail = "$goodBytes/$($script:Patches.Count)" })
+        if ($planOk) {
+            foreach ($p in $verifyPlan.Entries) { if ($disk[$p.Off] -eq $p.New) { $goodBytes++ } }
+        }
+        [void]$checks.Add(@{ Name = 'patch signatures matched'; Ok = $planOk; Detail = "$ver ($($verifyPlan.Total) bytes)" })
+        [void]$checks.Add(@{ Name = 'binary patches applied'; Ok = ($planOk -and $goodBytes -eq $verifyPlan.Total -and $verifyPlan.Total -eq $script:SiteCount); Detail = "$goodBytes/$($verifyPlan.Total)" })
         [void]$checks.Add(@{ Name = 'signature stripped (no tamper flag)'; Ok = ($disk.Length -eq $diskEnd); Detail = "$($disk.Length) bytes" })
         [void]$checks.Add(@{ Name = 'FName matches your account'; Ok = ((Get-RegValue $script:HkcuIdm 'FName') -eq $user); Detail = (Mask-Name $user) })
         [void]$checks.Add(@{ Name = 'Registered = 1'; Ok = ((Get-RegValue $script:HkcuIdm 'Registered') -eq 1); Detail = "$(Get-RegValue $script:HkcuIdm 'Registered')" })
@@ -830,6 +985,17 @@ switch ($Mode) {
             else { Say ('        [FAIL] ' + $c.Name + '  (' + $c.Detail + ')') 'Red' }
         }
         Say ''
+
+        # If the live licence check failed, do not leave a broken binary
+        # behind: restore the pristine backup for this exact build.
+        if (-not $isFull -and $script:IDMBak -and (Test-Path $script:IDMBak) -and
+            ((Get-IdmVersion $script:IDMBak) -eq $ver) -and (Test-PristineBackup $script:IDMBak)) {
+            Say '        restoring the pristine backup because the licence check failed ...' 'Yellow'
+            Stop-Idm
+            Copy-Item -LiteralPath $script:IDMBak -Destination $script:IDMExe -Force
+            Say '        restored; no changes were kept.' 'Yellow'
+            Say ''
+        }
 
         # Integration components are a separate concern from the licence: if
         # they are missing IDM still runs registered, but it shows a
@@ -881,10 +1047,9 @@ switch ($Mode) {
             Say '  ============================================================' 'Green'
             Say ''
             Say '   IDM is open now: Help -> About should say "Full".' 'Gray'
-            Say '   Do NOT press "Check for Update" - it downloads the official' 'Yellow'
-            Say '   installer and replaces the patched file.' 'Yellow'
-            Say '   If IDM ever updates, run this activator again; "status" shows' 'Gray'
-            Say '   whether the patch is still in place.' 'Gray'
+            Say '   If IDM updates to a newer build, run this activator again.' 'Yellow'
+            Say '   The signature engine will try the new build; if it cannot' 'Gray'
+            Say '   recognise the code layout it refuses without writing anything.' 'Gray'
             Say ''
             exit 0
         }

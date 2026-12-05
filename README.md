@@ -1,8 +1,11 @@
-# IDM Clean Activate v3.10.0
+# IDM Clean Activate v3.12.0
 
 A self-contained activator for **Internet Download Manager 6.43** that registers
 IDM permanently using **only** the documented binary patch set and registry
-values. It does **not** ship, download, or run any third-party crack executable.
+values. It locates the patch sites by **byte signature**, so it works on
+**6.43 build 19.x, 20.2, and later builds whose code layout still matches** —
+without a hard-coded version gate. It does **not** ship, download, or run any
+third-party crack executable.
 
 ---
 
@@ -73,10 +76,10 @@ link — whoever registers it next can serve something else under your name.
 
 | Step | Action |
 |------|--------|
-| 1 | **Finds IDM** — if it is missing or not a supported build, downloads and installs the genuine, Tonec-signed 6.43 build 19 installer first |
+| 1 | **Finds IDM** — if it is missing, downloads and installs the genuine, Tonec-signed 6.43 build 19 installer. Any installed 6.43 build is tried by signature; if its layout is not recognised, the known-good 19.2 build is installed as a fallback |
 | 2 | Stops `IDMan.exe` and `IDMBroker.exe` |
-| 3 | Creates `IDMan.exe.BAK` (a pristine backup) on first run |
-| 4 | Applies **30 bytes** across **16 patch sites**, then strips the Authenticode certificate table. If the installed file was patched by another tool and `IDMan.exe.BAK` is a pristine signed copy, it restores that backup first |
+| 3 | Creates a pristine `IDMan.exe.BAK` for the installed build. If an older build's backup is present, it is kept as `IDMan.exe.BAK.<digits>` instead of being overwritten |
+| 4 | Locates **30 bytes across 16 patch sites by byte signature**, applies them, then strips the Authenticode certificate table. If the installed file was patched by another tool and `IDMan.exe.BAK` is a pristine signed copy of the same build, it restores that backup first |
 | 5 | Writes the registration values and sets a best-effort update hint |
 | 6 | Verifies everything, including a live launch of IDM |
 | 7 | Restarts IDM and leaves it running so you can check **Help → About** |
@@ -87,9 +90,8 @@ registered one. No crack code is included.
 
 ### Automatic IDM installation
 
-The official IDM download page now ships **6.43 build 20**, which this patch set
-does not support. If IDM is missing (or an older/unsupported build is present),
-the activator downloads the genuine **6.43 build 19** installer from a pinned
+If IDM is missing (or the installed build's code layout is not recognised), the
+activator downloads the genuine **6.43 build 19** installer from a pinned
 Internet Archive snapshot, then:
 
 1. Checks its **SHA-256** (`AB5770…376B`).
@@ -98,9 +100,14 @@ Internet Archive snapshot, then:
 4. Re-detects IDM and continues with the normal activation.
 
 A tampered or substituted download fails the hash check and is never executed.
-If a **newer** build (e.g. 6.43 build 20) is already installed, the 19.x
-installer may refuse to downgrade — uninstall the newer build first, then run
-the activator again.
+The pinned 19.x installer is a guaranteed-known-good fallback, not a version
+limit: any newer 6.43 build already installed is tried first.
+
+**Any 6.43 build with the same code layout is supported.** The engine scans for
+the 16 sites by byte signature instead of fixed offsets, so a 20.3, 20.4, or
+later build will usually patch without a script update. If a future build
+changes the code enough that a signature no longer matches, the activator
+refuses to write and reports exactly which site is missing — it never guesses.
 
 ---
 
@@ -114,7 +121,7 @@ IDM_Clean_Activate.cmd diag         :: show which patch sites differ on this bui
 IDM_Clean_Activate.cmd watch        :: watch IDMan.exe for changes (diagnostic)
 IDM_Clean_Activate.cmd restore      :: put the original IDMan.exe back
 IDM_Clean_Activate.cmd help         :: usage
-IDM_Clean_Activate.cmd -Force       :: patch a non-standard IDM build
+IDM_Clean_Activate.cmd -Force       :: skip the fallback install; never forces an unknown binary
 ```
 
 `status` and `selftest` do **not** require administrator rights.
@@ -126,17 +133,19 @@ IDM_Clean_Activate.cmd -Force       :: patch a non-standard IDM build
 The activation ends with eight checks, a restart of IDM, and a single verdict:
 
 ```
-[ OK ] IDM build is supported  (6, 43, 19, 2)
+[ OK ] patch signatures matched  (6, 43, 20, 2 (30 bytes))
 [ OK ] binary patches applied  (30/30)
-[ OK ] signature stripped (no tamper flag)  (6724096 bytes)
+[ OK ] signature stripped (no tamper flag)  (6726656 bytes)
 [ OK ] FName matches your account  (a***a)
 [ OK ] Registered = 1  (1)
 [ OK ] AdvIntDriverEnabled2 = 1  (1)
 [ OK ] IDM starts without complaining  (running)
-[ OK ] IDM reports a full licence  (v6.43b19 Full)
+[ OK ] IDM reports a full licence  (v6.43b20 Full)
 
 REGISTERED - IDM now has a full, permanent licence.
 ```
+
+On 6.43.19.x the same checks show `(6, 43, 19, 2)` and `v6.43b19 Full`.
 
 The last two checks are a real end-to-end test: IDM is launched, allowed to shut
 down cleanly, and the version string it writes (`idmvers`) is read back. IDM only
@@ -155,26 +164,34 @@ troubleshooting table below shows the one-command repair.
 
 ---
 
-## Version guard and updates
+## How the version-agnostic patch works
 
-**The patch offsets are tied to one build.** Applying them to any other build
-would corrupt `IDMan.exe`, so the script refuses to run unless the file reports
-`6.43.19.x`.
+There are **no fixed file offsets**. Each of the 16 sites is described by a
+byte signature: the surrounding instructions and data, with `??` wildcards for
+addresses that move between builds. The engine scans `IDMan.exe` for those
+signatures and patches only when every one matches exactly the expected number
+of times.
 
-Two independent safeguards enforce this:
+Two safeguards make this safe:
 
-1. **Build check** — `IDMan.exe` must report `6, 43, 19, ...`.
-2. **Byte check** — every one of the 16 patch sites must contain a byte the
-   script recognises (the original, a known build-specific variant, or the
-   patched value). If even one site is unfamiliar, it aborts without writing.
+1. **Signature count** — each signature must match once (the registration-check
+   signature matches twice). A different count means the layout changed, and
+   the activator aborts.
+2. **Byte check** — at every patch offset the current byte must be the known
+   original or the patched value. Anything else is reported as `bad` and the
+   activator aborts without writing.
 
-Sub-revision **19.3** is supported: its PE checksum field holds `E2 8E` instead
-of `5B FE`, and that variant is accepted. The checksum is a marker only — IDM
-does not verify it (the known-good patched file's value does not even match a
-real checksum recomputation), so it is normalised to `87 E5`.
+The PE header patches are computed from the PE layout itself (the `CheckSum`
+field and the Certificate Table entry), so they do not depend on the build.
+The signature strip truncates the file at the end of its last section.
 
-`-Force` bypasses both. Only use it if you have re-verified the offsets against
-the new build yourself.
+This is why the same script handles 19.2, 19.3, 20.2, and later builds. If a
+future build changes the code enough that a signature no longer matches, the
+activator refuses to write and tells you exactly which site is missing. Run
+`diag` and send the output to add the new signature.
+
+`-Force` only skips the automatic fallback install. It does **not** override a
+missing signature or a bad byte — an unrecognised binary is never written.
 
 ### Updates
 
@@ -192,45 +209,41 @@ What the activator does instead:
 
 - Sets `LstCheck` far in the future as a **best-effort hint**. It is not
   counted as a success criterion, because its effect could not be verified.
-- **Detects** the problem instead. `status` reports `NOT supported` or
+- **Detects** the problem instead. `status` reports `NOT recognised` or
   `NOT fully patched` as soon as the file is replaced, and the activator
-  refuses to patch a build it does not know.
+  refuses to patch a layout it does not know.
 
-If IDM updates, just run the activator again. `restore` resets `LstCheck` to the
-current date.
-
-> **Do not press "Check for Update"** in `Help → About`. That button downloads
-> the official installer, which replaces the patched `IDMan.exe` and undoes the
-> activation. If you pressed it by accident, just run the activator again.
+If IDM updates, just run the activator again. It will try the new build with the
+signature engine. `restore` resets `LstCheck` to the current date.
 
 ---
 
 ## Binary patch set
 
-Offsets are relative to the start of the file. Each entry is *original → patched*.
+There are **no fixed file offsets**. The engine finds each site by a byte
+signature (the surrounding instructions/data, with `??` for addresses that move
+between builds) and patches only after every signature matches exactly.
 
-| Offset | Original | Patched | Purpose |
-|--------|----------|---------|---------|
-| `0x000158`–`0x000159` | `5B FE` | `87 E5` | PE header `CheckSum` marker; revision 19.3 ships `E2 8E` (accepted) |
-| `0x000199`–`0x00019D` | `9A 66 00 70 29` | `00 00 00 00 00` | Clear trial state |
-| `0x0002D53D` | `85` | `33` | `XOR EAX, EAX` |
-| `0x0004C4F0`–`0x0004C4F5` | `83 E0 0F 83 C0 0F` | `B8 FF FF FF 7F 90` | Force trial flag |
-| `0x000545B8` | `74` | `EB` | `JE` → `JMP` |
-| `0x00074C20` | `6A` | `C3` | `PUSH` → `RET` |
-| `0x000756C0` | `6A` | `C3` | `PUSH` → `RET` |
-| `0x0007B9D0` | `6A` | `C3` | `PUSH` → `RET` |
-| `0x0007C820` | `6A` | `C3` | `PUSH` → `RET` |
-| `0x00083440` | `6A` | `C3` | `PUSH` → `RET` |
-| `0x00084240` | `55` | `C3` | `PUSH EBP` → `RET` |
-| `0x0009184C`–`0x0009184D` | `0F 85` | `90 E9` | `JNZ` → `NOP` + `JMP` |
-| `0x0009ACCF` | `74` | `EB` | `JE` → `JMP` — skips the *"main IDM executive file is damaged"* download nag |
-| `0x000F813E` | `74` | `EB` | `JE` → `JMP` |
-| `0x00132AD0` | `6A` | `C3` | `PUSH` → `RET` |
-| `0x003F6724`, `0x003F6728`–`0x003F672B` | `01`, `1E 00 00 00` | `00`, `FF FF FF 7F` | Override trial counter |
+| Site | Change | Purpose |
+|------|--------|---------|
+| PE header `CheckSum` | low word → `87 E5` | Marker carried by the known-good registered file; IDM does not verify it |
+| PE Certificate Table entry | zeroed | Removes the now-invalid Authenticode signature |
+| Nag dialogs (6 signatures, 7 bytes) | `PUSH` → `RET` | Disables the trial/expiry dialogs |
+| Trial state | `TEST EAX,EAX` → `XOR EAX,EAX` | Trial flag always reads as inactive |
+| Licence counter | `AND/ADD` → `MOV EAX,0x7FFFFFFF` | Forces the maximum licence value |
+| Registration checks (2 sites) | `JE` → `JMP` | Skips the "not registered" branch |
+| Trial-expired branch | `JNZ` → `NOP` + `JMP` | Always takes the registered path |
+| Download nag | `JE` → `JMP` | Skips the *"main IDM executive file is damaged"* box |
+| Trial counter pair | `1 / 30` → `0 / INT_MAX` | Overrides the stored trial counter |
+
+That is **30 bytes across 16 sites**. The exact signatures and their expected
+match counts live in `$script:PatchSignatures` at the top of the script; `diag`
+prints the resolved sites and their file offsets for the build you have.
 
 The signature strip removes the trailing certificate table, truncating the file
-to the end of its last PE section. The result is **byte-identical** to the
-known-good registered binary — `selftest` proves this with a SHA-256 comparison.
+to the end of its last PE section. On both verified builds the result is
+**byte-identical** to the known-good registered binary — `selftest` proves this
+with a SHA-256 comparison.
 
 ---
 
@@ -287,8 +300,8 @@ program to its original, unmodified state.
 |---------|-----|
 | Window flashes and closes | Fixed in v3.0 — the window now always waits for a keypress and prints the exit code |
 | `NOT REGISTERED` verdict | Send `%LOCALAPPDATA%\IDM_Clean\activate.log` — every check is logged there, and your account name is masked |
-| `NOT supported` build | Fixed in **v3.10** — the activator now downloads and installs the supported 6.43 build 19 automatically. If a **newer** build (e.g. 6.43 build 20) is installed, the installer may refuse to downgrade; uninstall it first, then run the activator. |
-| `only 28/30 patch sites match` / `installed file was modified by another tool` | Fixed in **v3.9** — the activator now accepts the 19.3 checksum variant and, when `IDMan.exe.BAK` is a pristine **signed** copy, restores it automatically before patching. If the backup is missing, run the activator again; it will install the supported build first. |
+| `signatures did not match` / `not recognised` | The engine refused to write because this build's code layout differs. Nothing was changed. Run `diag` and send the output; `-Force` skips the automatic 19.2 fallback install but still never writes an unrecognised binary. |
+| `installed file was modified by another tool` | If `IDMan.exe.BAK` is a pristine **signed** copy of the same build, the activator restores it automatically before patching. If there is no such backup, it falls back to installing the known-good 6.43 build 19. |
 | IDM updated itself and shows Trial again | Run the activator again; updates replace `IDMan.exe` |
 | **"The main IDM executive file is damaged"** box appears ~15 s into a download, with a 20 s countdown | Fixed in **v3.8** — a 1-byte patch skips IDM's download-time nag. Run the activator again; `status` must show `Patched bytes: 30 / 30`. |
 | `IDM cannot find N file(s) that are necessary for browser and system integration` | Integration components are missing — **not** a licence problem. The usual culprits are `IDMShellExt64.dll`, `IDMMsgHost.exe` and `Uninstall.exe`. Run `status` to see which are missing, then repair with the official installer for your build:\n`idman643build19.exe /skipdlgs`\nand run the activator again. Your licence is not lost. |

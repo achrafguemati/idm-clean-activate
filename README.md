@@ -1,4 +1,4 @@
-# IDM Clean Activate v3.9
+# IDM Clean Activate v3.9.1
 
 A self-contained activator for **Internet Download Manager 6.43** that registers
 IDM permanently using **only** the documented binary patch set and registry
@@ -93,6 +93,7 @@ IDM_Clean_Activate.cmd              :: activate (default)
 IDM_Clean_Activate.cmd status       :: show current state (no admin needed)
 IDM_Clean_Activate.cmd selftest     :: prove the patch engine is correct
 IDM_Clean_Activate.cmd diag         :: show which patch sites differ on this build
+IDM_Clean_Activate.cmd watch        :: watch IDMan.exe for changes (diagnostic)
 IDM_Clean_Activate.cmd restore      :: put the original IDMan.exe back
 IDM_Clean_Activate.cmd help         :: usage
 IDM_Clean_Activate.cmd -Force       :: patch a non-standard IDM build

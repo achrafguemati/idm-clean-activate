@@ -1,5 +1,5 @@
 ﻿<#
-    IDM Clean Activate v3.9
+    IDM Clean Activate v3.9.1
     ---------------------------------------------------------------------------
     Registers Internet Download Manager for life using ONLY the documented
     binary patch set + registry values. No third-party crack executable.
@@ -13,7 +13,7 @@
 #>
 [CmdletBinding()]
 param(
-    [ValidateSet('activate', 'status', 'restore', 'selftest', 'diag', 'help')]
+    [ValidateSet('activate', 'status', 'restore', 'selftest', 'diag', 'watch', 'help')]
     [string]$Mode = 'activate',
     [switch]$Elevated,
     [switch]$Force
@@ -321,6 +321,7 @@ function Write-PatchReport {
     Say ('    path        : ' + $Path)
     Say ('    version     : ' + $ver)
     Say ('    size        : ' + $bytes.Length + ' bytes (image end ' + $end + ')')
+    Say ('    modified    : ' + (Get-Item -LiteralPath $Path).LastWriteTime.ToString('yyyy-MM-dd HH:mm:ss'))
     Say ('    SHA-256     : ' + (Get-Sha256 $bytes))
     Say ('    signature   : ' + $sig)
     if ($bytes.Length -gt 0x159) {
@@ -379,7 +380,7 @@ if ($NeedsAdmin -and -not (Test-Admin) -and -not $Elevated) {
 if ($Mode -ne 'status') {
     Say ''
     Say '  ============================================================' 'Cyan'
-    Say '   IDM Clean Activate v3.9' 'Cyan'
+    Say '   IDM Clean Activate v3.9.1' 'Cyan'
     Say '  ============================================================' 'Cyan'
     Say ''
 }
@@ -390,13 +391,14 @@ if ($Mode -ne 'status') {
 switch ($Mode) {
 
     'help' {
-        Say 'Usage: IDM_Clean_Activate.cmd [-Mode activate|status|restore|selftest|diag] [-Force]' 'White'
+        Say 'Usage: IDM_Clean_Activate.cmd [-Mode activate|status|restore|selftest|diag|watch] [-Force]' 'White'
         Say ''
         Say '  activate   Check version, patch IDMan.exe + registry, then verify (default)' 'Gray'
         Say '  status     Show current registration state' 'Gray'
         Say '  restore    Restore IDMan.exe from IDMan.exe.BAK and re-enable updates' 'Gray'
         Say '  selftest   Check the patch engine against the known-good binary' 'Gray'
         Say '  diag       Show which patch sites differ on this IDM build' 'Gray'
+        Say '  watch      Watch IDMan.exe for 2 minutes and report changes' 'Gray'
         Say ''
         Say '  -Force     Patch even if the IDM build is not the supported one' 'Yellow'
         Say '             (only if you know the offsets still apply)' 'DarkGray'
@@ -488,7 +490,67 @@ switch ($Mode) {
         }
         Write-PatchReport 'INSTALLED  IDMan.exe' $script:IDMExe
         Write-PatchReport 'BACKUP     IDMan.exe.BAK' $script:IDMBak
-        Say '  RESULT: copy this output to the developer to add support for this revision.' 'Yellow'
+
+        Say '  IDM-related services:'
+        $svc = @()
+        try { $svc = @(Get-Service -ErrorAction SilentlyContinue | Where-Object { $_.Name -match 'IDM|Download' -or $_.DisplayName -match 'IDM|Download' }) } catch { }
+        if ($svc.Count -eq 0) { Say '    none' 'DarkGray' }
+        else { foreach ($s in $svc) { Say ('    ' + $s.Status + '  ' + $s.Name + '  ' + $s.DisplayName) } }
+
+        Say '  IDM-related scheduled tasks:'
+        $tasks = @()
+        try { $tasks = @(Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object { $_.TaskName -match 'IDM|Download|Crack|Patch' -or $_.TaskPath -match 'IDM|Crack|Patch' }) } catch { }
+        if ($tasks.Count -eq 0) { Say '    none' 'DarkGray' }
+        else { foreach ($t in $tasks) { Say ('    ' + $t.State + '  ' + $t.TaskPath + $t.TaskName) } }
+
+        Say '  IDM-related startup entries:'
+        $startup = @()
+        try { $startup = @(Get-CimInstance Win32_StartupCommand -ErrorAction SilentlyContinue | Where-Object { $_.Command -match 'IDM|Crack|Patch' -or $_.Name -match 'IDM|Crack|Patch' }) } catch { }
+        if ($startup.Count -eq 0) { Say '    none' 'DarkGray' }
+        else { foreach ($s in $startup) { Say ('    ' + $s.Name + '  ->  ' + $s.Command) } }
+
+        Say '  IDM-related processes:'
+        $procs = @()
+        try { $procs = @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.ProcessName -match 'IDM|Download|Crack|Patch' }) } catch { }
+        if ($procs.Count -eq 0) { Say '    none' 'DarkGray' }
+        else { foreach ($p in $procs) { Say ('    ' + $p.Id + '  ' + $p.ProcessName) } }
+
+        Say ''
+        Say '  RESULT: copy this output to the developer.' 'Yellow'
+        exit 0
+    }
+
+    'watch' {
+        if (-not $script:IDMExe -or -not (Test-Path $script:IDMExe)) {
+            Fail 'Internet Download Manager was not found.'
+            exit 1
+        }
+        Say '  Watching IDMan.exe for 120 seconds.' 'Cyan'
+        Say '  Start, close, or restart IDM now - every change is printed.' 'Gray'
+        Say ''
+        $lastStamp = [datetime]::MinValue
+        $lastLen = -1
+        for ($i = 0; $i -lt 120; $i++) {
+            $item = Get-Item -LiteralPath $script:IDMExe -ErrorAction SilentlyContinue
+            if (-not $item) { Say '  IDMan.exe disappeared.' 'Red'; break }
+            if ($item.LastWriteTime -ne $lastStamp -or $item.Length -ne $lastLen) {
+                $b = [IO.File]::ReadAllBytes($script:IDMExe)
+                $marker = ('{0:X2} {1:X2}' -f $b[0x158], $b[0x159])
+                $label = switch ($marker) {
+                    '87 E5' { 'our patch' }
+                    '33 B7' { 'other tool' }
+                    'E2 8E' { 'pristine 19.3' }
+                    '5B FE' { 'pristine 19.2' }
+                    default { 'unknown' }
+                }
+                Say ('  {0}  size={1}  marker={2} ({3})  modified={4}' -f (Get-Date -Format 'HH:mm:ss'), $b.Length, $marker, $label, $item.LastWriteTime.ToString('HH:mm:ss')) 'Yellow'
+                $lastStamp = $item.LastWriteTime
+                $lastLen = $item.Length
+            }
+            Start-Sleep -Seconds 1
+        }
+        Say ''
+        Say '  Watch finished.' 'Gray'
         exit 0
     }
 

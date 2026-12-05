@@ -13,7 +13,7 @@
 #>
 [CmdletBinding()]
 param(
-    [ValidateSet('activate', 'status', 'restore', 'selftest', 'help')]
+    [ValidateSet('activate', 'status', 'restore', 'selftest', 'diag', 'help')]
     [string]$Mode = 'activate',
     [switch]$Elevated,
     [switch]$Force
@@ -331,6 +331,7 @@ switch ($Mode) {
         Say '  status     Show current registration state' 'Gray'
         Say '  restore    Restore IDMan.exe from IDMan.exe.BAK and re-enable updates' 'Gray'
         Say '  selftest   Check the patch engine against the known-good binary' 'Gray'
+        Say '  diag       Show which patch sites differ on this IDM build' 'Gray'
         Say ''
         Say '  -Force     Patch even if the IDM build is not the supported one' 'Yellow'
         Say '             (only if you know the offsets still apply)' 'DarkGray'
@@ -415,6 +416,54 @@ switch ($Mode) {
         exit 1
     }
 
+    'diag' {
+        if (-not $script:IDMExe -or -not (Test-Path $script:IDMExe)) {
+            Fail 'Internet Download Manager was not found.'
+            exit 1
+        }
+        $bytes = [IO.File]::ReadAllBytes($script:IDMExe)
+        $end = Get-EndOfSections $bytes
+        $ver = Get-IdmVersion $script:IDMExe
+        $sig = (Get-AuthenticodeSignature -LiteralPath $script:IDMExe).Status
+
+        Say ('  IDMan.exe       : ' + $script:IDMExe)
+        Say ('  File version    : ' + $ver)
+        Say ('  Size            : ' + $bytes.Length + ' bytes (image end ' + $end + ')')
+        Say ('  SHA-256         : ' + (Get-Sha256 $bytes))
+        Say ('  Signature       : ' + $sig)
+        if ($script:IDMBak -and (Test-Path $script:IDMBak)) {
+            $bak = [IO.File]::ReadAllBytes($script:IDMBak)
+            Say ('  Backup          : ' + (Get-IdmVersion $script:IDMBak) + ', ' + $bak.Length + ' bytes, SHA-256 ' + (Get-Sha256 $bak))
+        }
+        else {
+            Say '  Backup          : not present'
+        }
+        Say ''
+
+        $recognised = 0
+        $mismatches = @()
+        foreach ($p in $script:Patches) {
+            $cur = $bytes[$p.Off]
+            if ($cur -eq $p.Orig -or $cur -eq $p.New) { $recognised++ }
+            else { $mismatches += [pscustomobject]@{ Off = $p.Off; Orig = $p.Orig; New = $p.New; Actual = $cur } }
+        }
+        Say ('  Patch sites     : ' + $recognised + ' / ' + $script:Patches.Count + ' recognised')
+        foreach ($m in $mismatches) {
+            Say ('  MISMATCH 0x{0:X6}  expected 0x{1:X2} or 0x{2:X2}, found 0x{3:X2}' -f $m.Off, $m.Orig, $m.New, $m.Actual) 'Yellow'
+            $lo = [Math]::Max(0, $m.Off - 8)
+            $hi = [Math]::Min($bytes.Length - 1, $m.Off + 8)
+            Say ('    context : ' + (($bytes[$lo..$hi] | ForEach-Object { $_.ToString('X2') }) -join ' ')) 'DarkGray'
+        }
+        Say ''
+        if ($mismatches.Count -eq 0) {
+            Say '  RESULT: this binary matches the patch table.' 'Green'
+        }
+        else {
+            Say '  RESULT: copy this output to the developer to add support for this revision.' 'Yellow'
+        }
+        exit 0
+    }
+
     'restore' {
         if (-not $script:IDMBak -or -not (Test-Path $script:IDMBak)) {
             Fail 'IDMan.exe.BAK not found - nothing to restore from.'
@@ -487,7 +536,14 @@ switch ($Mode) {
         $recognised = Measure-PatchSites $bytes
         if ($recognised -lt $script:Patches.Count -and -not $Force) {
             Say ('        only ' + $recognised + '/' + $script:Patches.Count + ' patch sites match this build') 'Red'
+            foreach ($p in $script:Patches) {
+                $cur = $bytes[$p.Off]
+                if ($cur -ne $p.Orig -and $cur -ne $p.New) {
+                    Say ('        differs at 0x{0:X6}: expected 0x{1:X2} or 0x{2:X2}, found 0x{3:X2}' -f $p.Off, $p.Orig, $p.New, $cur) 'Yellow'
+                }
+            }
             Say '        refusing to patch - this is not the expected IDM build.' 'Red'
+            Say '        Run "diag" and send the output to add support for this build.' 'Gray'
             exit 1
         }
 

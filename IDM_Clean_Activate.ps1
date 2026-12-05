@@ -1,5 +1,5 @@
 ﻿<#
-    IDM Clean Activate v3.8
+    IDM Clean Activate v3.9
     ---------------------------------------------------------------------------
     Registers Internet Download Manager for life using ONLY the documented
     binary patch set + registry values. No third-party crack executable.
@@ -85,8 +85,12 @@ $script:FarFutureDate = '12/31/99'
 # offset -> @(original, patched). Ground truth extracted by byte-diffing the
 # pristine IDMan.exe.BAK against the known-good registered IDMan.exe.
 $script:Patches = @(
-    @{ Off = 0x000158; Orig = 0x5B; New = 0x87 },
-    @{ Off = 0x000159; Orig = 0xFE; New = 0xE5 },
+    # 0x158/0x159 are the low word of the PE optional-header CheckSum field.
+    # The original crack normalises it to 87 E5; IDM does not verify it (the
+    # known-good file's value does not match a real checksum recomputation).
+    # Revision 3 (6,43,19,3) ships E2 8E there instead of 5B FE.
+    @{ Off = 0x000158; Orig = 0x5B; New = 0x87; Alt = @(0xE2) },
+    @{ Off = 0x000159; Orig = 0xFE; New = 0xE5; Alt = @(0x8E) },
     @{ Off = 0x000199; Orig = 0x9A; New = 0x00 },
     @{ Off = 0x00019A; Orig = 0x66; New = 0x00 },
     @{ Off = 0x00019C; Orig = 0x70; New = 0x00 },
@@ -197,6 +201,16 @@ function Mask-Name {
     return ($Name.Substring(0, 1) + ('*' * ($Name.Length - 2)) + $Name.Substring($Name.Length - 1))
 }
 
+# Returns $true when $Value is a known original (or already-patched) byte for
+# this site. Some sites have build-specific original bytes (Alt).
+function Test-PatchByte {
+    param($Patch, [byte]$Value)
+    if ($Value -eq $Patch.Orig -or $Value -eq $Patch.New) { return $true }
+    $alt = $Patch['Alt']
+    if ($alt -and ($alt -contains $Value)) { return $true }
+    return $false
+}
+
 # Applies the patch table + strips the Authenticode certificate table.
 # Returns a small report object.
 function Invoke-PatchBytes {
@@ -206,7 +220,7 @@ function Invoke-PatchBytes {
     foreach ($p in $script:Patches) {
         $cur = $Bytes[$p.Off]
         if ($cur -eq $p.New) { $already++; continue }
-        if ($cur -ne $p.Orig) { $unexpected++ }
+        if (-not (Test-PatchByte $p $cur)) { $unexpected++ }
         $Bytes[$p.Off] = [byte]$p.New
         $changed++
     }
@@ -274,9 +288,21 @@ function Measure-PatchSites {
     param([byte[]]$Bytes)
     $recognised = 0
     foreach ($p in $script:Patches) {
-        if ($Bytes[$p.Off] -eq $p.Orig -or $Bytes[$p.Off] -eq $p.New) { $recognised++ }
+        if (Test-PatchByte $p $Bytes[$p.Off]) { $recognised++ }
     }
     return $recognised
+}
+
+# True when the backup is a pristine, signed IDM build this table understands.
+# A file patched by any tool loses its Authenticode signature, so Valid +
+# all sites recognised is a strong "safe to restore" signal.
+function Test-PristineBackup {
+    param([string]$Path)
+    if (-not $Path -or -not (Test-Path $Path)) { return $false }
+    if (-not (Test-SupportedVersion (Get-IdmVersion $Path))) { return $false }
+    if ((Get-AuthenticodeSignature -LiteralPath $Path).Status -ne 'Valid') { return $false }
+    $bytes = [IO.File]::ReadAllBytes($Path)
+    return ((Measure-PatchSites $bytes) -eq $script:Patches.Count)
 }
 
 # Prints a full, copy-pasteable report for one IDMan.exe file.
@@ -304,8 +330,8 @@ function Write-PatchReport {
     $origCount = 0; $newCount = 0; $mismatches = @()
     foreach ($p in $script:Patches) {
         $cur = $bytes[$p.Off]
-        if ($cur -eq $p.Orig) { $origCount++ }
-        elseif ($cur -eq $p.New) { $newCount++ }
+        if ($cur -eq $p.New) { $newCount++ }
+        elseif (Test-PatchByte $p $cur) { $origCount++ }
         else { $mismatches += [pscustomobject]@{ Off = $p.Off; Orig = $p.Orig; New = $p.New; Actual = $cur } }
     }
     Say ('    patch sites : ' + ($origCount + $newCount) + ' / ' + $script:Patches.Count + ' recognised (original ' + $origCount + ', already patched ' + $newCount + ', unknown ' + $mismatches.Count + ')')
@@ -353,7 +379,7 @@ if ($NeedsAdmin -and -not (Test-Admin) -and -not $Elevated) {
 if ($Mode -ne 'status') {
     Say ''
     Say '  ============================================================' 'Cyan'
-    Say '   IDM Clean Activate v3.8' 'Cyan'
+    Say '   IDM Clean Activate v3.9' 'Cyan'
     Say '  ============================================================' 'Cyan'
     Say ''
 }
@@ -364,7 +390,7 @@ if ($Mode -ne 'status') {
 switch ($Mode) {
 
     'help' {
-        Say 'Usage: IDM_Clean_Activate.cmd [-Mode activate|status|restore|selftest] [-Force]' 'White'
+        Say 'Usage: IDM_Clean_Activate.cmd [-Mode activate|status|restore|selftest|diag] [-Force]' 'White'
         Say ''
         Say '  activate   Check version, patch IDMan.exe + registry, then verify (default)' 'Gray'
         Say '  status     Show current registration state' 'Gray'
@@ -537,10 +563,24 @@ switch ($Mode) {
         # Safety net: every patch site must hold a byte we recognise.
         $recognised = Measure-PatchSites $bytes
         if ($recognised -lt $script:Patches.Count -and -not $Force) {
+            # If another tool already patched the installed file, the signed
+            # backup is the trustworthy source. Restore it automatically when
+            # it is pristine (Valid signature + every site recognised).
+            if (Test-PristineBackup $script:IDMBak) {
+                Say '        installed file was modified by another tool.' 'Yellow'
+                Say '        restoring the pristine, signed backup first ...' 'Yellow'
+                Copy-Item -LiteralPath $script:IDMBak -Destination $script:IDMExe -Force
+                $bytes = [IO.File]::ReadAllBytes($script:IDMExe)
+                $before = $bytes.Length
+                $recognised = Measure-PatchSites $bytes
+                Say ('        restored: ' + $recognised + '/' + $script:Patches.Count + ' sites recognised') 'DarkGray'
+            }
+        }
+        if ($recognised -lt $script:Patches.Count -and -not $Force) {
             Say ('        only ' + $recognised + '/' + $script:Patches.Count + ' patch sites match this build') 'Red'
             foreach ($p in $script:Patches) {
                 $cur = $bytes[$p.Off]
-                if ($cur -ne $p.Orig -and $cur -ne $p.New) {
+                if (-not (Test-PatchByte $p $cur)) {
                     Say ('        differs at 0x{0:X6}: expected 0x{1:X2} or 0x{2:X2}, found 0x{3:X2}' -f $p.Off, $p.Orig, $p.New, $cur) 'Yellow'
                 }
             }

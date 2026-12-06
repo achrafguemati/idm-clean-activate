@@ -7,20 +7,43 @@ on:
   workflow_dispatch:
 
 jobs:
-  test:
-    name: Tests (${{ matrix.shell }})
+  windows-powershell:
+    name: Windows PowerShell 5.1
     runs-on: windows-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        shell: [powershell, pwsh]
     steps:
       - uses: actions/checkout@v4
 
       - name: Install PSScriptAnalyzer
-        shell: ${{ matrix.shell }}
-        run: Install-Module PSScriptAnalyzer -Force -Scope CurrentUser
+        shell: powershell
+        run: |
+          if (-not (Get-Module -ListAvailable PSScriptAnalyzer)) {
+            if (Get-PSRepository -Name PSGallery -ErrorAction SilentlyContinue) {
+              Set-PSRepository -Name PSGallery -InstallationPolicy Trusted
+            }
+            Install-PackageProvider -Name NuGet -MinimumVersion 2.8.5.201 -Force -Scope CurrentUser
+            Install-Module PSScriptAnalyzer -Force -Scope CurrentUser -Confirm:$false
+          }
 
       - name: Run project tests
-        shell: ${{ matrix.shell }}
+        shell: powershell
+        run: ./tools/Test-Project.ps1
+
+  powershell-7:
+    name: PowerShell 7
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install PSScriptAnalyzer
+        shell: pwsh
+        run: |
+          if (-not (Get-Module -ListAvailable PSScriptAnalyzer)) {
+            if (Get-PSRepository -Name PSGallery -ErrorAction SilentlyContinue) {
+              Set-PSRepository -Name PSGallery -InstallationPolicy Trusted
+            }
+            Install-Module PSScriptAnalyzer -Force -Scope CurrentUser -Confirm:$false
+          }
+
+      - name: Run project tests
+        shell: pwsh
         run: ./tools/Test-Project.ps1

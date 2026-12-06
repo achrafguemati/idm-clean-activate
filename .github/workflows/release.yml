@@ -3,7 +3,6 @@ name: Release
 on:
   push:
     tags: ['v*']
-  workflow_dispatch:
 
 permissions:
   contents: write
@@ -13,6 +12,20 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v5
+
+      - name: Check the tag matches the script version
+        shell: pwsh
+        run: |
+          $tag = $env:GITHUB_REF_NAME
+          $version = $tag -replace '^v', ''
+          $text = Get-Content -LiteralPath IDM_Clean_Activate.ps1 -Raw
+          $match = [regex]::Match($text, '\$script:Version\s*=\s*''([^'']+)''')
+          if (-not $match.Success) { throw 'Could not read $script:Version from IDM_Clean_Activate.ps1.' }
+          $declared = $match.Groups[1].Value
+          if ($declared -ne $version) {
+            throw "Tag $tag does not match the script version $declared."
+          }
+          "Releasing version $declared"
 
       - name: Run project tests
         shell: pwsh
@@ -40,6 +53,18 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           $tag = $env:GITHUB_REF_NAME
+          $version = $tag -replace '^v', ''
+
+          $changelog = Get-Content -LiteralPath CHANGELOG.md -Raw
+          $pattern = '(?ms)^## \[' + [regex]::Escape($version) + '\].*?(?=^## \[|\z)'
+          $section = [regex]::Match($changelog, $pattern)
+          if ($section.Success) {
+            $section.Value.Trim() | Set-Content -LiteralPath release-notes.md -Encoding utf8
+          }
+          else {
+            "See CHANGELOG.md for details." | Set-Content -LiteralPath release-notes.md -Encoding utf8
+          }
+
           $assets = @(
             'IDM_Clean_Activate.ps1',
             'IDM_Clean_Activate.cmd',
@@ -48,10 +73,13 @@ jobs:
             'watch.ps1',
             'SHA256SUMS'
           )
+
           gh release view $tag *> $null
           if ($LASTEXITCODE -ne 0) {
-            gh release create $tag --title $tag --notes "See CHANGELOG.md for details." @assets
+            gh release create $tag --title $tag --notes-file release-notes.md @assets
+            if ($LASTEXITCODE -ne 0) { throw 'gh release create failed.' }
           }
           else {
             gh release upload $tag @assets --clobber
+            if ($LASTEXITCODE -ne 0) { throw 'gh release upload failed.' }
           }

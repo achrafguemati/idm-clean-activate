@@ -20,17 +20,21 @@
    IDM_Clean_Activate.cmd
    ```
 
-4. Commit, tag and push:
+4. Commit, tag and push. The tag is what publishes the release:
 
    ```powershell
    git add -A
    git commit -m "v3.14.0: <summary>"
-   git tag v3.14.0
    git push origin main
+   git tag v3.14.0
    git push origin v3.14.0
    ```
 
-5. Publish the release with verified assets:
+   `.github/workflows/release.yml` runs the offline suite, refuses a tag that
+   does not match `$script:Version`, builds `SHA256SUMS` and creates the GitHub
+   release with this version's `CHANGELOG.md` section as the notes.
+
+   Manual fallback if the workflow cannot run:
 
    ```powershell
    $tag = 'v3.14.0'
@@ -49,10 +53,7 @@
    gh release create $tag --title $tag --notes-file CHANGELOG.md ($assets + 'SHA256SUMS')
    ```
 
-   If the tag push already triggered `.github/workflows/release.yml`, the release
-   may exist: use `gh release upload $tag @assets SHA256SUMS --clobber` instead.
-
-6. Verify the published hashes:
+5. Verify the published hashes:
 
    ```powershell
    gh release view $tag --json assets --jq '.assets[].name'

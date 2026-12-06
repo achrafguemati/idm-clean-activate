@@ -1,24 +1,27 @@
 @echo off
 setlocal EnableExtensions
-title IDM Clean Activate v3.13.0
+title IDM Clean Activate
 
 :: ===========================================================================
-::  IDM Clean Activate v3.13.0
+::  IDM Clean Activate - launcher
 ::  Self-contained IDM lifetime activation (no third-party crack executable).
 ::
 ::  Usage:
 ::    IDM_Clean_Activate.cmd              activate (default)
+::    IDM_Clean_Activate.cmd preview      show what activate would do
 ::    IDM_Clean_Activate.cmd status       show current state
-::    IDM_Clean_Activate.cmd restore      restore the original IDMan.exe
+::    IDM_Clean_Activate.cmd restore      restore the original IDMan.exe + registry
 ::    IDM_Clean_Activate.cmd selftest     validate the patch engine
-::    IDM_Clean_Activate.cmd diag         show patch sites for this build
+::    IDM_Clean_Activate.cmd diag         print a full diagnostic report
 ::    IDM_Clean_Activate.cmd watch        watch IDMan.exe for changes
-::    IDM_Clean_Activate.cmd -Force       skip the fallback install
+::    IDM_Clean_Activate.cmd -Force       skip the automatic fallback install
+::    IDM_Clean_Activate.cmd -NoNetwork   work offline (no downloads, no update check)
 ::
 ::  activate asks before updating an older IDM build. -Force never forces an
-::  unknown binary; it only skips the automatic 19.2 fallback install.
+::  unknown binary; it only skips the automatic fallback install.
 :: ===========================================================================
 
+set "RC=1"
 set "SCRIPT_DIR=%~dp0"
 set "PS1=%SCRIPT_DIR%IDM_Clean_Activate.ps1"
 
@@ -30,21 +33,24 @@ if not exist "%PS1%" (
     goto :hold
 )
 
-where powershell >nul 2>&1
-if errorlevel 1 (
+set "PSEXE="
+for %%P in (powershell.exe) do if not defined PSEXE set "PSEXE=%%~$PATH:P"
+if not defined PSEXE (
     echo.
     echo   ERROR: Windows PowerShell was not found.
+    echo   This script needs Windows PowerShell 5.1 or newer.
     echo.
     goto :hold
 )
 
-powershell -NoProfile -ExecutionPolicy Bypass -File "%PS1%" %*
+"%PSEXE%" -NoProfile -ExecutionPolicy Bypass -File "%PS1%" %*
 set "RC=%ERRORLEVEL%"
 
 echo.
 if not "%RC%"=="0" (
     echo   ------------------------------------------------------------
     echo    Finished with errors ^(exit code %RC%^).
+    echo   Read the messages above, or open the log file it printed.
     echo   ------------------------------------------------------------
 ) else (
     echo   ------------------------------------------------------------

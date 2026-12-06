@@ -1,0 +1,26 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test:
+    name: Tests (${{ matrix.shell }})
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shell: [powershell, pwsh]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install PSScriptAnalyzer
+        shell: ${{ matrix.shell }}
+        run: Install-Module PSScriptAnalyzer -Force -Scope CurrentUser
+
+      - name: Run project tests
+        shell: ${{ matrix.shell }}
+        run: ./tools/Test-Project.ps1

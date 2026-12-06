@@ -1,0 +1,57 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Run project tests
+        shell: pwsh
+        run: ./tools/Test-Project.ps1 -SkipAnalyzer
+
+      - name: Build SHA256SUMS
+        shell: pwsh
+        run: |
+          $files = @(
+            'IDM_Clean_Activate.ps1',
+            'IDM_Clean_Activate.cmd',
+            'bootstrap.ps1',
+            'diag.ps1',
+            'watch.ps1'
+          )
+          $lines = foreach ($f in $files) {
+            $hash = (Get-FileHash -LiteralPath $f -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$hash  $f"
+          }
+          $lines | Set-Content -LiteralPath SHA256SUMS -Encoding ascii
+
+      - name: Publish release assets
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = $env:GITHUB_REF_NAME
+          $assets = @(
+            'IDM_Clean_Activate.ps1',
+            'IDM_Clean_Activate.cmd',
+            'bootstrap.ps1',
+            'diag.ps1',
+            'watch.ps1',
+            'SHA256SUMS'
+          )
+          gh release view $tag *> $null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create $tag --title $tag --notes "See CHANGELOG.md for details." @assets
+          }
+          else {
+            gh release upload $tag @assets --clobber
+          }

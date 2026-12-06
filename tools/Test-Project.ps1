@@ -297,6 +297,25 @@ Test-Case 'launcher uses CRLF line endings' {
     Assert-True (-not ($text -match '(?<!`r)`n')) 'found a bare LF'
     $true
 }
+Test-Case 'PowerShell files use LF line endings' {
+    $bad = @()
+    foreach ($file in @(Get-ChildItem -LiteralPath $root -Recurse -Filter *.ps1 -File)) {
+        if ($file.FullName -match '[\\/]\.git[\\/]') { continue }
+        $bytes = [IO.File]::ReadAllBytes($file.FullName)
+        for ($i = 0; $i -lt $bytes.Length - 1; $i++) {
+            if ($bytes[$i] -eq 13 -and $bytes[$i + 1] -eq 10) { $bad += $file.Name; break }
+        }
+    }
+    Assert-True ($bad.Count -eq 0) ('CRLF found in: ' + ($bad -join ', '))
+    $true
+}
+Test-Case 'line-ending rules are pinned in .gitattributes' {
+    $text = [IO.File]::ReadAllText((Join-Path $root '.gitattributes'))
+    Assert-True ($text -match '(?m)^\*\.ps1\s+text\s+eol=lf\s*$') '*.ps1 is not pinned to LF'
+    Assert-True ($text -match '(?m)^\*\.yml\s+text\s+eol=lf\s*$') '*.yml is not pinned to LF'
+    Assert-True ($text -match '(?m)^\*\.cmd\s+-text\s*$') '*.cmd is not kept byte-exact'
+    $true
+}
 Test-Case 'launcher never exits with an undefined code' {
     $text = [IO.File]::ReadAllText((Join-Path $root 'IDM_Clean_Activate.cmd'))
     Assert-True ($text -match '(?m)^set "RC=1"') 'RC is not initialised'

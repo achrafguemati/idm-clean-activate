@@ -2,3 +2,9 @@
 # Without this, Git normalizes CRLF to LF and raw GitHub downloads break cmd.exe.
 *.cmd -text
 *.bat -text
+
+# PowerShell and workflow files ship with LF. raw.githubusercontent.com serves
+# the stored bytes, so this keeps the release assets byte-identical to what
+# bootstrap.ps1 downloads and hashes.
+*.ps1 text eol=lf
+*.yml text eol=lf

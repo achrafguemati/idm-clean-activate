@@ -13,6 +13,18 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
+      - name: Verify PowerShell line endings
+        shell: pwsh
+        run: |
+          $bad = @(Get-ChildItem -LiteralPath . -Recurse -Filter *.ps1 -File |
+            Where-Object { $_.FullName -notmatch '[\\/]\.git[\\/]' -and
+                           [IO.File]::ReadAllText($_.FullName).Contains("`r`n") })
+          if ($bad.Count -gt 0) {
+            throw ('CRLF found in: ' + (($bad | ForEach-Object Name) -join ', ') +
+              '. Release assets must be byte-identical to the LF files served by raw.githubusercontent.com.')
+          }
+          'All PowerShell files use LF.'
+
       - name: Check the tag matches the script version
         shell: pwsh
         run: |

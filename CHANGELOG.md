@@ -60,6 +60,8 @@ project uses semantic versioning.
 - Log rotation and per-run log headers.
 - `Get-LatestIdmRelease` retries once and logs the failure reason.
 - `restore -Preview` no longer asks for administrator rights.
+- PowerShell and workflow files are stored and shipped with LF line endings,
+  so the SHA-256 values `bootstrap.ps1` prints match the release `SHA256SUMS`.
 
 ## [3.13.0] - 2026-12-05
 

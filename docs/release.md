@@ -68,6 +68,10 @@
 - `IDM_Clean_Activate.cmd` must keep CRLF line endings (`.gitattributes` enforces
   this on checkout).
 - All PowerShell files are ASCII with no BOM.
+- `*.ps1` and `*.yml` are pinned to LF in `.gitattributes`, and the release
+  workflow refuses CRLF. This keeps the uploaded assets byte-identical to the
+  files `bootstrap.ps1` downloads from `raw.githubusercontent.com`, so the
+  hashes it prints match `SHA256SUMS`.
 - `SHA256SUMS` lists lowercase hashes in `sha256sum` format.
 
 ## Version bumps

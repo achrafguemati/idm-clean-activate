@@ -1,0 +1,85 @@
+# Release
+
+## Checklist
+
+1. Finish the change and update `README.md`, `CHANGELOG.md` and the version in
+   `$script:Version` (`IDM_Clean_Activate.ps1`). There is no other version string
+   to update — the launcher deliberately has none.
+2. Run the offline suite:
+
+   ```powershell
+   powershell -NoProfile -ExecutionPolicy Bypass -File tools\Test-Project.ps1
+   ```
+
+3. Run the live modes on a machine with IDM:
+
+   ```bat
+   IDM_Clean_Activate.cmd status
+   IDM_Clean_Activate.cmd selftest
+   IDM_Clean_Activate.cmd preview -NoNetwork
+   IDM_Clean_Activate.cmd
+   ```
+
+4. Commit, tag and push:
+
+   ```powershell
+   git add -A
+   git commit -m "v3.14.0: <summary>"
+   git tag v3.14.0
+   git push origin main
+   git push origin v3.14.0
+   ```
+
+5. Publish the release with verified assets:
+
+   ```powershell
+   $tag = 'v3.14.0'
+   $assets = @(
+       'IDM_Clean_Activate.ps1',
+       'IDM_Clean_Activate.cmd',
+       'bootstrap.ps1',
+       'diag.ps1',
+       'watch.ps1'
+   )
+   $lines = foreach ($f in $assets) {
+       $h = (Get-FileHash $f -Algorithm SHA256).Hash.ToLowerInvariant()
+       "$h  $f"
+   }
+   $lines | Set-Content SHA256SUMS -Encoding ascii
+   gh release create $tag --title $tag --notes-file CHANGELOG.md ($assets + 'SHA256SUMS')
+   ```
+
+   If the tag push already triggered `.github/workflows/release.yml`, the release
+   may exist: use `gh release upload $tag @assets SHA256SUMS --clobber` instead.
+
+6. Verify the published hashes:
+
+   ```powershell
+   gh release view $tag --json assets --jq '.assets[].name'
+   gh release download $tag --pattern SHA256SUMS --dir $env:TEMP
+   Get-Content (Join-Path $env:TEMP 'SHA256SUMS')
+   ```
+
+## Asset rules
+
+- Never attach `IDM_6.4x_Crack_v*.exe` or `.zip`. They are gitignored and must
+  stay out of releases.
+- `IDM_Clean_Activate.cmd` must keep CRLF line endings (`.gitattributes` enforces
+  this on checkout).
+- All PowerShell files are ASCII with no BOM.
+- `SHA256SUMS` lists lowercase hashes in `sha256sum` format.
+
+## Version bumps
+
+| Change | Bump |
+|---|---|
+| Documentation or comments only | patch |
+| Bug fix, no behaviour change for working setups | patch |
+| New mode, new flag, changed default flow | minor |
+| Breaking change to command line or restore semantics | major |
+
+## Post-release
+
+- Confirm the README badge/link and the "latest release" URL still resolve.
+- Run `bootstrap.ps1` once from a clean `%TEMP%` folder.
+- Update the OpenCode skill if the patch table or invariants changed.

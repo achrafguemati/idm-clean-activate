@@ -1,5 +1,5 @@
 ﻿<#
-    IDM Clean Activate v3.12.0
+    IDM Clean Activate v3.13.0
     ---------------------------------------------------------------------------
     Registers Internet Download Manager for life using ONLY the documented
     binary patch set + registry values. No third-party crack executable.
@@ -143,6 +143,14 @@ $script:InstallerUrls = @(
 )
 $script:InstallerFile = Join-Path $WorkDir 'idman643build19.exe'
 
+# The official download page names the current installer (for example
+# idman643build20.exe). It is read at run time so the activator can offer a
+# real update instead of assuming a build. If the page cannot be read, the
+# installed build is used as-is and the pinned 19.2 installer remains the
+# fallback for a missing installation.
+$script:DownloadPage = 'https://www.internetdownloadmanager.com/download.html'
+$script:DownloadBase = 'https://download.internetdownloadmanager.com/'
+
 # --------------------------------------------------------------------------
 # Helpers
 # --------------------------------------------------------------------------
@@ -281,6 +289,64 @@ function Get-IdmVersion {
     param([string]$Path)
     try { return (Get-Item -LiteralPath $Path).VersionInfo.FileVersion }
     catch { return $null }
+}
+
+# "6, 43, 20, 2" -> @(6,43,20,2). Returns $null for an unparseable string.
+function Get-VersionParts {
+    param([string]$VersionString)
+    if (-not $VersionString) { return $null }
+    $m = [regex]::Match($VersionString, '^\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)(?:\s*,\s*(\d+))?')
+    if (-not $m.Success) { return $null }
+    $parts = @([int]$m.Groups[1].Value, [int]$m.Groups[2].Value, [int]$m.Groups[3].Value)
+    if ($m.Groups[4].Success) { $parts += [int]$m.Groups[4].Value }
+    return $parts
+}
+
+# True only when $Installed is strictly older than $Latest. Missing components
+# count as zero, so 20.2 is not older than 20 and 19.3 is older than 20.
+function Test-VersionOlder {
+    param([string]$Installed, [string]$Latest)
+    $a = Get-VersionParts $Installed
+    $b = Get-VersionParts $Latest
+    if (-not $a -or -not $b) { return $false }
+    $n = [Math]::Max($a.Count, $b.Count)
+    for ($i = 0; $i -lt $n; $i++) {
+        $x = if ($i -lt $a.Count) { $a[$i] } else { 0 }
+        $y = if ($i -lt $b.Count) { $b[$i] } else { 0 }
+        if ($x -lt $y) { return $true }
+        if ($x -gt $y) { return $false }
+    }
+    return $false
+}
+
+# Reads the current installer name from Tonec's official download page.
+# Returns $null when the page is unreachable or its layout changed; callers
+# then simply keep the installed build.
+function Get-LatestIdmRelease {
+    try {
+        $html = (Invoke-WebRequest -Uri $script:DownloadPage -UseBasicParsing -TimeoutSec 20).Content
+        $m = [regex]::Match($html, 'idman643build(\d+)\.exe')
+        if (-not $m.Success) { return $null }
+        $build = [int]$m.Groups[1].Value
+        return [pscustomobject]@{
+            Build   = $build
+            Version = ('6, 43, ' + $build)
+            Url     = ($script:DownloadBase + 'idman643build' + $build + '.exe')
+        }
+    }
+    catch { return $null }
+}
+
+# Yes/no prompt. An empty answer takes the default. With no console (piped
+# input, automation) the default is returned so activation can still run.
+function Ask-YesNo {
+    param([string]$Question, [bool]$DefaultYes = $true)
+    if ([Console]::IsInputRedirected) { return $DefaultYes }
+    $suffix = if ($DefaultYes) { ' [Y/n] ' } else { ' [y/N] ' }
+    try { $answer = Read-Host ($Question + $suffix) }
+    catch { return $DefaultYes }
+    if ([string]::IsNullOrWhiteSpace($answer)) { return $DefaultYes }
+    return [bool]($answer -match '^(?i)\s*y(es)?\s*$')
 }
 
 # Finds every match of a hex signature in a Latin-1 view of the binary.
@@ -423,6 +489,113 @@ function Install-Idm {
     }
 }
 
+# Downloads and silently installs the current official 6.43 installer.
+# The URL is built from the build number found on Tonec's own download page,
+# and the downloaded file must carry a valid Tonec Authenticode signature.
+# No hash is pinned here because Tonec can replace the file under the same
+# build number; the signature is what proves it is genuine.
+function Install-LatestIdm {
+    param($Release)
+
+    $file = Join-Path $WorkDir ('idman643build' + $Release.Build + '.exe')
+    Say ('  Downloading IDM ' + $Release.Version + ' ...') 'Yellow'
+    Say ('  Source : ' + $Release.Url) 'DarkGray'
+    Invoke-WebRequest -Uri $Release.Url -OutFile $file -UseBasicParsing -TimeoutSec 600
+
+    $sig = Get-AuthenticodeSignature -LiteralPath $file
+    if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notlike '*Tonec Inc.*') {
+        throw ('Installer signature check failed: ' + $sig.Status)
+    }
+    Say '  Installer verified (Tonec signature).' 'Green'
+
+    Stop-Idm
+    Say '  Running the installer silently (/skipdlgs) ...' 'Gray'
+    $p = Start-Process -FilePath $file -ArgumentList '/skipdlgs' -Wait -PassThru
+    Say ('  installer exit code: ' + $p.ExitCode) 'DarkGray'
+    if ($p.ExitCode -ne 0) { throw ('installer exit code ' + $p.ExitCode) }
+
+    for ($i = 0; $i -lt 30; $i++) {
+        if (Find-Idm) { break }
+        Start-Sleep -Seconds 1
+    }
+    if (-not $script:IDMExe) {
+        throw 'IDM was not found after the installer finished.'
+    }
+}
+
+# Ensures IDM is installed and offers an update when the official page lists a
+# newer build. Returns the installed version string, or $null when the user
+# cancels. Install/update failures fall back to the pinned 19.2 installer.
+function Invoke-IdmPreflight {
+    Say '  [0/7] Preparing Internet Download Manager ...'
+    $installed = if ($script:IDMExe -and (Test-Path $script:IDMExe)) { Get-IdmVersion $script:IDMExe } else { $null }
+    $latest = Get-LatestIdmRelease
+
+    if (-not $installed) {
+        Say '        Internet Download Manager is not installed.' 'Yellow'
+        $installLatest = $true
+        if ($latest) {
+            $installLatest = Ask-YesNo ('        Install the latest IDM ' + $latest.Version + ' and activate it?')
+        }
+        if (-not $installLatest) {
+            Say '        cancelled; nothing was changed.' 'Gray'
+            return $null
+        }
+        try {
+            if ($latest) {
+                Install-LatestIdm $latest
+            }
+            else {
+                Say '        could not check the official download page.' 'Yellow'
+                Say '        using the known-good 6.43 build 19 instead.' 'Yellow'
+                Install-Idm
+            }
+            $installed = Get-IdmVersion $script:IDMExe
+            Say ('        installed: ' + $installed) 'DarkGray'
+        }
+        catch {
+            Say ('        latest install failed: ' + $_.Exception.Message) 'Yellow'
+            Say '        falling back to the known-good 6.43 build 19 ...' 'Yellow'
+            try {
+                Install-Idm
+                $installed = Get-IdmVersion $script:IDMExe
+                Say ('        installed: ' + $installed) 'DarkGray'
+            }
+            catch {
+                Fail ('Could not install IDM: ' + $_.Exception.Message)
+                exit 1
+            }
+        }
+    }
+    elseif ($latest -and (Test-VersionOlder $installed $latest.Version)) {
+        Say ('        installed build : ' + $installed) 'Yellow'
+        Say ('        latest build    : ' + $latest.Version) 'Yellow'
+        if (Ask-YesNo '        Update IDM to the latest build and continue?') {
+            try {
+                Install-LatestIdm $latest
+                $installed = Get-IdmVersion $script:IDMExe
+                Say ('        updated: ' + $installed) 'DarkGray'
+            }
+            catch {
+                Say ('        update failed: ' + $_.Exception.Message) 'Yellow'
+                Say '        continuing with the installed build.' 'Gray'
+            }
+        }
+        else {
+            Say '        continuing with the installed build.' 'Gray'
+        }
+    }
+    elseif ($latest) {
+        Say ('        IDM ' + $installed + ' is up to date.') 'DarkGray'
+    }
+    else {
+        Say ('        IDM ' + $installed + ' (could not check for a newer build).') 'DarkGray'
+    }
+
+    Say ''
+    return $installed
+}
+
 # Returns the integration files that are absent from the install folder.
 # An empty array means IDM has everything it needs.
 function Get-MissingIntegrationFiles {
@@ -543,7 +716,7 @@ if ($NeedsAdmin -and -not (Test-Admin) -and -not $Elevated) {
 if ($Mode -ne 'status') {
     Say ''
     Say '  ============================================================' 'Cyan'
-    Say '   IDM Clean Activate v3.12.0' 'Cyan'
+    Say '   IDM Clean Activate v3.13.0' 'Cyan'
     Say '  ============================================================' 'Cyan'
     Say ''
 }
@@ -556,7 +729,8 @@ switch ($Mode) {
     'help' {
         Say 'Usage: IDM_Clean_Activate.cmd [-Mode activate|status|restore|selftest|diag|watch] [-Force]' 'White'
         Say ''
-        Say '  activate   Install IDM if needed, patch, register, verify (default)' 'Gray'
+        Say '  activate   Install/update IDM if needed, patch, register, verify (default)' 'Gray'
+        Say '             If a newer official 6.43 build exists, it asks first.' 'DarkGray'
         Say '  status     Show current registration state' 'Gray'
         Say '  restore    Restore IDMan.exe from IDMan.exe.BAK and re-enable updates' 'Gray'
         Say '  selftest   Check the patch engine against the known-good binary' 'Gray'
@@ -759,20 +933,9 @@ switch ($Mode) {
     }
 
     'activate' {
-        # 0. Install IDM if it is missing -----------------------------------
-        if (-not $script:IDMExe -or -not (Test-Path $script:IDMExe)) {
-            Say '  [0/7] Internet Download Manager not found.' 'Yellow'
-            Say '        Installing the known-good 6.43 build 19 first ...' 'Yellow'
-            try {
-                Install-Idm
-                Say ('        installed: ' + $script:IDMExe) 'DarkGray'
-            }
-            catch {
-                Fail ('Could not install IDM: ' + $_.Exception.Message)
-                exit 1
-            }
-            Say ''
-        }
+        # 0. Make sure IDM is installed and offer an update if it is old ----
+        $installed = Invoke-IdmPreflight
+        if (-not $installed) { exit 0 }
 
         # 1. Detect the code layout ---------------------------------------
         Say '  [1/7] Detecting the patch sites ...'

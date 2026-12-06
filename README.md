@@ -1,11 +1,12 @@
-# IDM Clean Activate v3.12.0
+# IDM Clean Activate v3.13.0
 
 A self-contained activator for **Internet Download Manager 6.43** that registers
 IDM permanently using **only** the documented binary patch set and registry
 values. It locates the patch sites by **byte signature**, so it works on
 **6.43 build 19.x, 20.2, and later builds whose code layout still matches** —
-without a hard-coded version gate. It does **not** ship, download, or run any
-third-party crack executable.
+without a hard-coded version gate. It also checks Tonec's official download page
+and **asks before updating** an older IDM build. It does **not** ship, download,
+or run any third-party crack executable.
 
 ---
 
@@ -29,9 +30,10 @@ Both do exactly the same thing. Pick whichever you prefer.
 4. Right-click **`IDM_Clean_Activate.cmd`** → **Run as administrator**.
 5. Approve the UAC prompt.
 
-The script installs IDM first if it is missing, then patches it, applies the
+The script installs or updates IDM first if needed, then patches it, applies the
 registration, verifies itself, and prints a clear **REGISTERED** / **NOT
-REGISTERED** verdict. It restarts IDM for you — open **Help → About**, it should
+REGISTERED** verdict. If a newer official 6.43 build is available it asks
+**before** updating. It restarts IDM for you — open **Help → About**, it should
 show a full licence with no *Trial*.
 
 The window always stays open at the end and reports the exit code, so nothing
@@ -76,7 +78,7 @@ link — whoever registers it next can serve something else under your name.
 
 | Step | Action |
 |------|--------|
-| 1 | **Finds IDM** — if it is missing, downloads and installs the genuine, Tonec-signed 6.43 build 19 installer. Any installed 6.43 build is tried by signature; if its layout is not recognised, the known-good 19.2 build is installed as a fallback |
+| 1 | **Finds IDM** — if it is missing, offers to install the latest official 6.43 build. If an installed build is older than the latest, it offers to update first. The update is downloaded from Tonec's own download page and must carry a valid Tonec signature. If the latest build cannot be installed or recognised, the known-good 19.2 build is used as a fallback |
 | 2 | Stops `IDMan.exe` and `IDMBroker.exe` |
 | 3 | Creates a pristine `IDMan.exe.BAK` for the installed build. If an older build's backup is present, it is kept as `IDMan.exe.BAK.<digits>` instead of being overwritten |
 | 4 | Locates **30 bytes across 16 patch sites by byte signature**, applies them, then strips the Authenticode certificate table. If the installed file was patched by another tool and `IDMan.exe.BAK` is a pristine signed copy of the same build, it restores that backup first |
@@ -88,20 +90,25 @@ The patch set and registry values are exactly what the original crack tool
 applied — they were recovered by byte-diffing a pristine `IDMan.exe` against the
 registered one. No crack code is included.
 
-### Automatic IDM installation
+### Automatic install and update
 
-If IDM is missing (or the installed build's code layout is not recognised), the
-activator downloads the genuine **6.43 build 19** installer from a pinned
-Internet Archive snapshot, then:
+At startup the activator reads Tonec's official download page to find the
+current installer (for example `idman643build20.exe`).
 
-1. Checks its **SHA-256** (`AB5770…376B`).
-2. Checks the **Authenticode signature** is `Valid` and signed by **Tonec Inc.**
-3. Runs it silently with `/skipdlgs`.
-4. Re-detects IDM and continues with the normal activation.
+- **IDM is missing** — it asks: *"Install the latest IDM 6.43 build 20 and activate it?"* `[Y/n]`
+- **IDM is older than the latest build** — it asks: *"Update IDM to the latest build and continue?"* `[Y/n]`
+- **IDM is already the latest build** — no prompt. It verifies the existing patch and licence; if both are good, it finishes with **REGISTERED**.
+- **The check fails** (offline, page changed) — it continues with the installed build.
 
-A tampered or substituted download fails the hash check and is never executed.
-The pinned 19.x installer is a guaranteed-known-good fallback, not a version
-limit: any newer 6.43 build already installed is tried first.
+When you accept an install or update, it downloads the installer, checks the
+**Authenticode signature** is `Valid` and signed by **Tonec Inc.**, then runs it
+silently with `/skipdlgs`. A tampered download is never executed.
+
+If the official installer cannot be downloaded, fails its signature check, or
+installs a build whose code layout is not recognised, the activator falls back
+to the pinned, Tonec-signed **6.43 build 19** installer. That fallback is also
+verified twice (SHA-256 + Authenticode) and is a known-good safety net, not a
+version limit.
 
 **Any 6.43 build with the same code layout is supported.** The engine scans for
 the 16 sites by byte signature instead of fixed offsets, so a 20.3, 20.4, or
@@ -125,6 +132,10 @@ IDM_Clean_Activate.cmd -Force       :: skip the fallback install; never forces a
 ```
 
 `status` and `selftest` do **not** require administrator rights.
+
+In `activate` mode, if Tonec's download page lists a newer 6.43 build than the
+one installed, the script asks before updating. Answer **Y** to update and
+continue, or **N** to patch the build you already have.
 
 ---
 
@@ -207,13 +218,16 @@ block it.
 
 What the activator does instead:
 
+- **Checks Tonec's official download page** each time it runs. If a newer 6.43
+  build exists, it asks before updating, then continues with the activation.
 - Sets `LstCheck` far in the future as a **best-effort hint**. It is not
   counted as a success criterion, because its effect could not be verified.
 - **Detects** the problem instead. `status` reports `NOT recognised` or
   `NOT fully patched` as soon as the file is replaced, and the activator
   refuses to patch a layout it does not know.
 
-If IDM updates, just run the activator again. It will try the new build with the
+If IDM updates itself, just run the activator again. It will offer the latest
+official build (or use the one already installed) and patch it with the
 signature engine. `restore` resets `LstCheck` to the current date.
 
 ---
@@ -278,7 +292,7 @@ patched binary.
 ## Requirements
 
 - Windows 10/11 (64-bit)
-- **IDM is optional** — if it is missing, the activator downloads and installs the genuine 6.43 build 19 installer (~12 MB, Tonec-signed, SHA-256 verified)
+- **IDM is optional** — if it is missing, the activator offers to install the latest official 6.43 build (~12 MB, Tonec-signed). If that fails, it falls back to the pinned 19.2 installer, which is SHA-256 verified
 - Administrator rights (UAC prompt)
 
 ---
@@ -301,6 +315,9 @@ program to its original, unmodified state.
 | Window flashes and closes | Fixed in v3.0 — the window now always waits for a keypress and prints the exit code |
 | `NOT REGISTERED` verdict | Send `%LOCALAPPDATA%\IDM_Clean\activate.log` — every check is logged there, and your account name is masked |
 | `signatures did not match` / `not recognised` | The engine refused to write because this build's code layout differs. Nothing was changed. Run `diag` and send the output; `-Force` skips the automatic 19.2 fallback install but still never writes an unrecognised binary. |
+| Activator asks *"Update IDM to the latest build and continue?"* | Answer **Y** to download and install the latest official build, then activate it. Answer **N** to keep the installed build and activate that instead. |
+| *"Could not check for a newer build"* | The official download page was unreachable or blocked. The activator uses the installed build and continues; no action needed. |
+| *"Update failed"* | The latest installer could not be downloaded or verified. The activator continues with the installed build. Run it again later, or install the latest IDM manually and re-run. |
 | `installed file was modified by another tool` | If `IDMan.exe.BAK` is a pristine **signed** copy of the same build, the activator restores it automatically before patching. If there is no such backup, it falls back to installing the known-good 6.43 build 19. |
 | IDM updated itself and shows Trial again | Run the activator again; updates replace `IDMan.exe` |
 | **"The main IDM executive file is damaged"** box appears ~15 s into a download, with a 20 s countdown | Fixed in **v3.8** — a 1-byte patch skips IDM's download-time nag. Run the activator again; `status` must show `Patched bytes: 30 / 30`. |

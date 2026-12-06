@@ -1,9 +1,9 @@
 @echo off
 setlocal EnableExtensions
-title IDM Clean Activate v3.7
+title IDM Clean Activate v3.13.0
 
 :: ===========================================================================
-::  IDM Clean Activate v3.7
+::  IDM Clean Activate v3.13.0
 ::  Self-contained IDM lifetime activation (no third-party crack executable).
 ::
 ::  Usage:
@@ -11,7 +11,12 @@ title IDM Clean Activate v3.7
 ::    IDM_Clean_Activate.cmd status       show current state
 ::    IDM_Clean_Activate.cmd restore      restore the original IDMan.exe
 ::    IDM_Clean_Activate.cmd selftest     validate the patch engine
-::    IDM_Clean_Activate.cmd -Force       patch a non-standard IDM build
+::    IDM_Clean_Activate.cmd diag         show patch sites for this build
+::    IDM_Clean_Activate.cmd watch        watch IDMan.exe for changes
+::    IDM_Clean_Activate.cmd -Force       skip the fallback install
+::
+::  activate asks before updating an older IDM build. -Force never forces an
+::  unknown binary; it only skips the automatic 19.2 fallback install.
 :: ===========================================================================
 
 set "SCRIPT_DIR=%~dp0"

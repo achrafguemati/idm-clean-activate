@@ -29,7 +29,9 @@ These are not preferences. Breaking one is a bug:
    keypress and propagates the exit code.
 7. **The live check is the verdict.** A run is only successful when IDM itself
    reports a full licence. Do not replace it with a file-only check.
-8. **ASCII, no BOM** in `.ps1` files. `.cmd` must stay CRLF (`.gitattributes`).
+8. **ASCII, no BOM, LF** in `.ps1` files. `.cmd` must stay CRLF
+   (`.gitattributes`). Release assets are hashed, so they must stay byte-identical
+   to the raw files `bootstrap.ps1` downloads.
 
 ## Repository map
 

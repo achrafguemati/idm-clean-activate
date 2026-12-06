@@ -51,7 +51,8 @@ Full hashes are in `$script:KnownGood` and `docs/technical-notes.md`.
   need the exact SHA-256.
 - No hardcoded version gate; add signatures instead.
 - The live licence check is the only success verdict.
-- ASCII/no BOM for `.ps1`; CRLF for `.cmd`.
+- ASCII/no BOM/LF for `.ps1`; CRLF for `.cmd`. Release assets are hashed, so
+  they must stay byte-identical to the raw files bootstrap downloads.
 
 ## Tests
 

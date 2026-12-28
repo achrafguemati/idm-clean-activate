@@ -20,9 +20,11 @@ It exits `0` only when every check passes.
 ## What the harness covers
 
 - **Syntax** — every `.ps1` in the repo parses cleanly.
-- **Patch table** — exactly 13 signatures, 27 signature bytes, 33 bytes including
-  the 6 PE header bytes; every signature has matching `Offsets`/`Orig`/`New`
-  counts; every pattern token is hex or `??`.
+- **Patch table** — exactly 13 required signatures plus 1 optional signature
+  (14 total), 27 required signature bytes, 33 required bytes including the 6 PE
+  header bytes (34 on 6.43.21.9); every signature has matching
+  `Offsets`/`Orig`/`New` counts; every pattern token is hex or `??`, and
+  `PatchedPattern` matches the patched bytes.
 - **Known-good references** - every verified build, valid SHA-256 strings, and a
   consistent pristine → patched mapping.
 - **Helpers** — version parsing and comparison, version formatting, name
@@ -50,13 +52,19 @@ Run these from an elevated prompt on a real Windows machine. `status`,
 | 4 | `IDM_Clean_Activate.cmd selftest` | `SELFTEST PASSED`, known-good hash matched |
 | 5 | `IDM_Clean_Activate.cmd diag` | Full report, no writes |
 | 6 | `IDM_Clean_Activate.cmd watch -Seconds 5` | Header, no writes, exits |
-| 7 | `IDM_Clean_Activate.cmd` | 7 steps, 8 checks, `REGISTERED`, IDM running |
-| 8 | `IDM_Clean_Activate.cmd status` | `Patched bytes: 33 / 33`, licence `Full`, `Auto update : blocked by patch (manual Help > Check for updates still works)`, `Last good build : <version>  (saved for automatic fallback)` |
+| 7 | `IDM_Clean_Activate.cmd` | 7 steps, 9 checks, `REGISTERED`, IDM running |
+| 8 | `IDM_Clean_Activate.cmd status` | `Patched bytes: 33 / 33` (`34 / 34` on 6.43.21.9), licence `Full`, `Auto update : blocked by patch (manual Help > Check for updates still works)`, `Last good build : <version>  (saved for automatic fallback)` |
 | 9 | `IDM_Clean_Activate.cmd restore -Preview` | Plan only, nothing changed |
 | 10 | `IDM_Clean_Activate.cmd restore` | Binary and registry restored, updates active |
 | 11 | `IDM_Clean_Activate.cmd` again | Re-registers, backup reused, checks pass |
 | 12 | `status` after activation | `Update check : last recorded 12/31/2099 (best-effort hint only)` |
 | 13 | **Help → Check for updates** in IDM | Reaches Tonec and answers normally (no firewall error) |
+
+The activation check list has 9 entries. The first launch after the registry
+rewrite may show IDM's "registry keys had been damaged" notice (title
+`Intenet Download Manager`, IDM's typo); the live check dismisses it and reports
+`(dismissed IDM registry-repair notice)`. Any visible Registration dialog fails
+the run.
 
 ### Automatic update check
 
@@ -66,13 +74,13 @@ and must keep working. Verify after activation and again after restarting IDM:
 
 | # | Step | Expected |
 |---|---|---|
-| 1 | Activate and confirm `status` | `Patched bytes: 33 / 33`, `Auto update : blocked by patch (manual Help > Check for updates still works)` |
+| 1 | Activate and confirm `status` | `Patched bytes: 33 / 33` (`34 / 34` on 6.43.21.9), `Auto update : blocked by patch (manual Help > Check for updates still works)` |
 | 2 | Restart IDM and let it run (or set `LastCheckQU` old/missing) | No automatic update check or "New version ... available" notice |
 | 3 | **Help → Check for updates** | Connects normally; "You are using the latest version" or shows the update dialog if a newer release exists |
 | 4 | Check the download list | No "Permission denied" box, no forced upgrade |
 
 Do not add a firewall rule or `hosts` entry to "prove" the check is off: that also
-breaks the manual check. The block is in `IDM_Clean_Activate.ps1`'s 13th patch
+breaks the manual check. The block is in `IDM_Clean_Activate.ps1`'s auto-update patch
 signature and returns after every activation/restart.
 
 ### Latest-first and last-working fallback

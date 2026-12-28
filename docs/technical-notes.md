@@ -106,10 +106,18 @@ and scans the file bytes as text, so no managed copy of 6.7 MB is needed beyond
 the byte array itself.
 
 Each signature declares how many times it must match. A different count means
-"not this build" and aborts the run. There are **13 signatures**; the
+"not this build" and aborts the run. There are **13 required signatures**; the
 registration-check signature matches twice. Together they cover **27 bytes**.
-Two PE header changes add **2 + 4 = 6 bytes**, for **33 bytes total**. The last
-signature is the automatic-update timer helper patch (section 9).
+Two PE header changes add **2 + 4 = 6 bytes**, for **33 bytes total**. The
+automatic-update timer helper patch (section 9) is one of those required
+signatures.
+
+Build 6.43.21.9 carries one additional **optional** signature,
+`registration check 21.9` (one byte, `JE` -> `JMP` at RVA `0x9181E`, offset 39 of
+its pattern). It is patched only when its exact pattern is present; a missing
+optional signature does not trigger the refusal path. Builds with that site need
+34 bytes. The optional signature has a matching `PatchedPattern` so a patched
+21.9 file still validates on re-runs and during `status`.
 
 ### Patch plan
 
@@ -178,8 +186,9 @@ A patched file has no signature, so this is a strong test for "pristine". When a
 different build is installed, the old backup is archived as
 `IDMan.exe.BAK.<digits>` rather than overwritten.
 
-If the live licence check fails after patching, the activator restores the
-pristine backup for the same build (stopping IDM first) and reports failure.
+If the live check fails after patching, the activator restores the usable
+last-good build (or the pristine backup for the same build), stopping IDM first,
+and reports failure.
 
 ---
 
@@ -217,14 +226,27 @@ section 9 disables that check, while manual checks stay separate.
 
 ## 6. Live verification
 
-The final two checks are not simulations:
+The final three checks are not simulations:
 
-1. IDM is launched and confirmed to stay running with a window.
-2. IDM is asked to close, and `idmvers` is polled for up to 20 seconds.
+1. IDM is launched and observed for up to 30 seconds. Visible top-level windows
+   are enumerated with Win32 `EnumWindows` (`WindowProbe`), not
+   `Process.MainWindowHandle`, because the Registration dialog and main window
+   are both `#32770` windows.
+2. On 6.43.21.9's first launch after activation rewrote the registry values,
+   IDM shows its informational "registry keys had been damaged" notice (title
+   `Intenet Download Manager`, IDM's own typo) before the main window. The live
+   check finds the notice's `OK` button and posts `BM_CLICK` to dismiss it, then
+   continues waiting.
+3. Only the normal `Internet Download Manager ...` window satisfies startup. A
+   visible window whose title contains `Registration` fails the run. Once the
+   main window appears, observation continues for 12 seconds to catch a late
+   Registration dialog.
+4. IDM is asked to close, and `idmvers` is polled for up to 20 seconds.
 
-IDM writes `idmvers = v6.43b20 Full` only when it believes it is registered.
+IDM writes `idmvers = v6.43b21 Full` only when it believes it is registered.
 If the string is missing, `Trial`, or anything else, the run fails and the
-backup is restored. This prevents a false "REGISTERED" report.
+last-good or pristine backup is restored. This prevents a false "REGISTERED"
+report.
 
 The activator then relaunches IDM through Explorer, so it starts at normal
 integrity instead of inheriting the elevated token.
@@ -253,10 +275,12 @@ requires the patch engine to recognise the result.
 
 After every fully successful activation the final patched `IDMan.exe` is saved
 under `%LOCALAPPDATA%\IDM_Clean\last-good\` with a JSON record of its version and
-SHA-256. A saved file is only used if the hash, version and all 33 patch bytes
-still validate. If a newly installed build is unsupported or fails its live
-licence check, the activator restores this local last-good build before trying
-the pinned known-good installers. The local restore needs no network access.
+SHA-256. A saved file is only used if the hash, version and all applicable patch
+bytes (33, or 34 on 6.43.21.9) still validate. A cached file whose hash is in
+`KnownPatched` is accepted even when it matches the file from the failed live
+check. If a newly installed build is unsupported or fails its live check, the
+activator restores this local last-good build before trying the pinned
+known-good installers. The local restore needs no network access.
 
 ---
 
@@ -292,7 +316,7 @@ update check. Since build 21:
   silent when no newer release exists and can show the update notice when one
   does.
 
-The activator's 13th signature matches the helper entry and overwrites its
+The activator's automatic-update signature matches the helper entry and overwrites its
 prologue (`PUSH EBP; MOV EBP,ESP` = `55 8B EC`) with `XOR EAX,EAX; RET`
 (`33 C0 C3`). The helper therefore always returns 0, timer 5 is never armed,
 and the automatic update check/notice never runs. Manual **Help → Check for
@@ -332,6 +356,7 @@ can be patched.
 | 6.43.19.2 | `CD14784A3B8AD439E423083229709CC0881C0B794A8AB6F49C357639336BD1F5` | `7E5B7D79E2BF3B7983C2AB08644CE9B08F483183258F2557E06D14A797AD07CF` |
 | 6.43.20.2 | `8C7DD0642C2B8D5F3E12E762B718842ED54D26AE1567AD60A02C1B4FE7E8E099` | `A7F659D387BD7565FD973A94BDBFCDA0474B68632B1804DB5E6365BEE60B62DB` |
 | 6.43.21.8 | `B5D1156CF5C2503BC87FC8A43A9BA9D87ADB21FE7E00D4FD0839FED14F0601B2` | `07F3406A5A6A72F33D27E74E7D7F9C3A06E802DC80C6E3183BAB52CA871C87BC` |
+| 6.43.21.9 | `72611820AB223561F9341B3E5F281B8F8B1E0491DCBDDEEB8F640C8B4C743EB9` | `611DF3AD7381029C6EC164335BFF2DF732D545F42687AD0BE0B08B602B9B26DB` |
 
 `selftest` patches the pristine backup in memory and compares the result with the
 expected patched hash.

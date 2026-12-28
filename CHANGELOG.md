@@ -27,6 +27,29 @@ project uses semantic versioning.
 - The installer-name and download-page tests cover current and hypothetical
   future versions; the offline suite is now 39 checks.
 
+### Fixed
+
+- IDM 6.43.21.9 showed **Internet Download Manager Registration** on every start
+  even while IDM reported a full licence. Build 21.9 added a third registration
+  gate in its startup status check; the 33-byte patch set missed it, so the
+  branch fell through to the dialog when `Serial` was absent. Added the optional
+  `registration check 21.9` signature (`JE` → `JMP` at RVA `0x9181E`, one byte)
+  and the 6.43.21.9 known-good hashes. The required plan stays 33 bytes; builds
+  carrying the new sequence get 34 bytes.
+- The live check could report a false failure after activation rewrote the
+  registry values. IDM's first launch then shows its informational "registry
+  keys had been damaged" notice (titled `Intenet Download Manager`, IDM's own
+  typo) before the main window. The live check now probes visible top-level
+  windows for up to 30 seconds, dismisses that notice, fails if any Registration
+  dialog appears, requires the normal main window, and keeps watching for 12
+  seconds afterwards. It restores the last-good or pristine build when IDM does
+  not start, shows the Registration dialog, or does not report a full licence.
+- Last-good restore now accepts a cached build whose hash is already known-good
+  even when it matches the failed live file, so a transient startup failure does
+  not discard a working build.
+- The offline tests cover the optional 21.9 signature, patched patterns and the
+  four known-good builds without changing the 39-check total.
+
 ## [3.15.0] - 2026-12-21
 
 ### Added

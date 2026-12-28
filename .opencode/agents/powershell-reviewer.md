@@ -27,8 +27,10 @@ Check, in priority order:
 3. **Correctness** — strict mode (`Set-StrictMode 2.0`) compatibility, empty
    arrays returned without unrolling bugs, PowerShell 5.1 compatibility, culture
    independence for dates and version parsing.
-4. **Patch table** — 13 signatures / 27 bytes / 33 total, matching
-   `Offsets`/`Orig`/`New` counts, expected match counts unchanged.
+4. **Patch table** — 13 required signatures / 27 bytes / 33 base bytes plus the
+   optional 21.9 signature (1 byte, 34 on that build), matching
+   `Offsets`/`Orig`/`New` and `PatchedPattern` bytes, expected match counts
+   unchanged.
 5. **Tests and docs** — new behaviour is covered by `tools/Test-Project.ps1` and
    documented in README/CHANGELOG.
 6. **Release hygiene** — no crack binaries, no secrets, no BOM, CRLF `.cmd`.

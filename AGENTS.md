@@ -75,9 +75,11 @@ with `Start-Process -Verb RunAs -Wait` and read
 - Bug fixes and documentation are normal changes.
 - New modes, new flags, changed defaults, or changed restore semantics are
   feature changes: confirm with the user first.
-- Any change to `$script:PatchSignatures` must keep the plan at 33 bytes unless
-  the change is deliberate and the docs, tests and known-good hashes are updated
-  together.
+- Any change to `$script:PatchSignatures` must keep the required plan at 33
+  bytes unless the change is deliberate and the docs, tests and known-good
+  hashes are updated together. Optional signatures (such as the 1-byte 6.43.21.9
+  third-gate patch) only add bytes on builds that carry the site and need a
+  `PatchedPattern` plus matching docs/tests/known-good hashes.
 - Any change to the registry targets must update `$script:RegTargets`, the README
   table and the restore tests.
 - Update `CHANGELOG.md` and the README when behaviour changes.

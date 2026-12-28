@@ -107,9 +107,10 @@ depends on the machine:
 | **You close About** | The native button is restored and the helper exits |
 
 The activator console still does the real work: it checks Tonec's official page,
-asks before updating an older build, re-applies the 33-byte patch, and ends with
-the live licence check. If the check fails, it restores the pristine backup — it
-never reports a success that IDM does not confirm.
+asks before updating an older build, re-applies the signature patch (33 bytes;
+34 on 6.43.21.9), and ends with the live check. If the check fails, it restores
+the last-good or pristine build — it never reports a success that IDM does not
+confirm.
 
 > If you open **Help → About** directly in IDM, you see IDM's original button.
 > The replacement is only in the window opened by `IDM_Clean_Update.cmd`.
@@ -210,13 +211,13 @@ already the latest, it does not prompt at all.
 
 | Guard | Behaviour |
 |---|---|
-| Signature discovery | All 13 signatures must match their exact expected counts |
+| Signature discovery | All 13 required signatures (plus the optional 6.43.21.9 signature when the build has it) must match their exact expected counts |
 | Byte validation | Every target byte must be the original or already-patched value |
 | Unknown layout | Refuses to write; reports the missing signature and the build version |
 | Atomic write | Bytes go to a temp file, are hash-verified, then replace `IDMan.exe` |
 | Rollback | A pristine `IDMan.exe.BAK` of the same build is kept |
 | Auto update block | Automatic update checks are disabled by patch; **Help → Check for updates** remains manual and working |
-| Live check | If IDM does not report a full licence, the pristine backup is restored automatically |
+| Live check | If IDM fails to start, shows the Registration dialog, or does not report a full licence, the last-good or pristine backup is restored automatically |
 | Registry restore | Original values are saved before the first change and restored by `restore` |
 | Installer trust | Tonec Authenticode signature, plus SHA-256 for pinned fallbacks |
 | Privacy | Your account name is read at runtime and **never printed or logged**; `FName` is shown masked (`a***a`) |
@@ -231,22 +232,28 @@ missing signature or a bad byte — an unrecognised binary is never written.
 Activation ends with a real live check, not a guess:
 
 ```text
-[ OK ] patch signatures matched  (6.43.21.8 (33 bytes))
-[ OK ] binary patches applied  (33/33, known-good hash)
-[ OK ] signature stripped (no tamper flag)  (7234048 bytes)
+[ OK ] patch signatures matched  (6.43.21.9 (34 bytes))
+[ OK ] binary patches applied  (34/34, known-good hash)
+[ OK ] signature stripped (no tamper flag)  (7233536 bytes)
 [ OK ] FName matches your account  (a***a)
 [ OK ] Registered = 1  (1)
 [ OK ] AdvIntDriverEnabled2 = 1  (1)
 [ OK ] IDM starts without complaining  (running)
+[ OK ] no registration dialog at startup  (none observed)
 [ OK ] IDM reports a full licence  (v6.43b21 Full)
 
 REGISTERED - IDM now has a full, permanent licence.
 ```
 
-The last two checks are a real end-to-end test: IDM is launched, allowed to shut
-down, and the version string it writes (`idmvers`) is read back. IDM only writes
-`Full` when it genuinely believes it is registered, so this cannot report a false
-success. If it fails, the pristine backup is restored before the script exits.
+The final three checks are a real end-to-end test: IDM is launched, observed for
+up to 30 seconds (12 seconds after the main window appears), allowed to shut
+down, and the version string it writes (`idmvers`) is read back. On 6.43.21.9
+the first launch after activation rewrites the registry also shows IDM's
+informational "registry keys had been damaged" notice (titled `Intenet Download
+Manager` — IDM's own typo); the live check dismisses that notice automatically
+and fails if a `Registration` dialog appears. IDM only writes `Full` when it
+genuinely believes it is registered, so this cannot report a false success. If
+it fails, the last-good or pristine backup is restored before the script exits.
 
 `status` also reports an **Integration** line, e.g.
 `OK (3/3 required files present)`. These are the browser/system components
@@ -259,16 +266,18 @@ troubleshooting table below shows the repair.
 
 ## How the version-agnostic patch works
 
-There are **no fixed file offsets**. Each of the 13 signatures describes the
+There are **no fixed file offsets**. Each of the 13 required signatures (plus
+the optional 6.43.21.9 signature when the build carries it) describes the
 surrounding instructions and data, with `??` wildcards for addresses that move
 between builds. The engine scans `IDMan.exe` and patches only when every
-signature matches exactly the expected number of times.
+required signature matches exactly the expected number of times.
 
 Two safeguards make this safe:
 
-1. **Signature count** — each signature must match its expected count (the
-   registration-check signature matches twice). A different count means the
-   layout changed, and the activator aborts.
+1. **Signature count** — each required signature must match its expected count
+   (the registration-check signature matches twice). A different count means the
+   layout changed, and the activator aborts. The 21.9 registration signature is
+   optional: it is skipped when the build does not contain it.
 2. **Byte check** — at every patch offset the current byte must be the known
    original or the patched value. Anything else is reported as `bad` and the
    activator aborts without writing.
@@ -282,9 +291,9 @@ field and the Certificate Table entry), so they do not depend on the build:
 - On every verified build the result is **byte-identical** to the known-good
   registered binary — `selftest` proves this with a SHA-256 comparison.
 
-This is why the same script handles 19.2, 20.2, 21.8, and later builds. If a future
-build changes the code enough that a signature no longer matches, run `diag`
-and send the output to add the new signature.
+This is why the same script handles 19.2, 20.2, 21.8, 21.9, and later builds. If
+a future build changes the code enough that a signature no longer matches, run
+`diag` and send the output to add the new signature.
 
 ---
 
@@ -333,15 +342,18 @@ updates** and add a *"Permission denied"* popup.
 | Trial state | `TEST EAX,EAX` → `XOR EAX,EAX` | Trial flag always reads as inactive |
 | Licence counter | `AND/ADD` → `MOV EAX,0x7FFFFFFF` | Forces the maximum licence value |
 | Registration checks (2 locations) | `JE` → `JMP` | Skips the "not registered" branch |
+| Registration check 21.9 (optional, 1 location) | `JE` → `JMP` | Skips the third registration gate added in 6.43.21.9 |
 | Trial-expired branch | `JNZ` → `NOP` + `JMP` | Always takes the registered path |
 | Download nag | `JE` → `JMP` | Skips the *"main IDM executive file is damaged"* box |
 | Trial counter pair | `1 / 30` → `0 / INT_MAX` | Overrides the stored trial counter |
 | Automatic update timer | helper returns 1 → always returns 0 (`XOR EAX,EAX; RET`) | Disables IDM's automatic update check and popup; manual **Help → Check for updates** stays separate and working |
 
-That is **33 bytes**: 27 signature bytes across 13 signatures, plus 6 PE
-header bytes. The exact patterns and expected match counts live in
-`$script:PatchSignatures` at the top of the script; `diag` prints the resolved
-sites and their file offsets for the build you have.
+The required patch is **33 bytes**: 27 signature bytes across 13 required
+signatures, plus 6 PE header bytes. Builds 6.43.21.9 carry one more optional
+registration-gate byte, for **34 bytes** on that build. The exact patterns and
+expected match counts live in `$script:PatchSignatures` at the top of the
+script; `diag` prints the resolved sites and their file offsets for the build
+you have.
 
 ---
 
@@ -425,7 +437,8 @@ so and uses the fallback above instead of claiming a restore it cannot perform.
 | `Last good build : none saved yet` | Run the activator successfully once. It saves the working patched build under `%LOCALAPPDATA%\IDM_Clean\last-good\` for future automatic fallback |
 | `installed file was modified by another tool` | If `IDMan.exe.BAK` is a pristine **signed** copy of the same build, it is restored automatically before patching. Otherwise the verified fallback installer is used |
 | IDM updated itself and shows Trial again | Run the activator again; updates replace `IDMan.exe` |
-| **"The main IDM executive file is damaged"** box appears during a download | Run the activator again; `status` must show `Patched bytes: 33 / 33` |
+| **"The main IDM executive file is damaged"** box appears during a download | Run the activator again; `status` must show `Patched bytes: 33 / 33` (`34 / 34` on 6.43.21.9) |
+| **Internet Download Manager Registration** appears at every start even though IDM reports a Full licence | Update to the current activator and run it again; build 6.43.21.9 needs the optional 21.9 registration-gate patch |
 | `IDM cannot find N file(s) that are necessary for browser and system integration` | Not a licence problem. Run `status` to see which files are missing, then repair with the official installer for your build (`idman643build20.exe /skipdlgs`) and run the activator again. Your licence is not lost |
 | Antivirus blocks the file | The patch modifies a signed binary. Add an exclusion or use `restore` |
 
@@ -439,10 +452,10 @@ Run the whole offline suite (no admin, never touches the IDM folder):
 powershell -NoProfile -ExecutionPolicy Bypass -File tools\Test-Project.ps1
 ```
 
-It checks syntax, the signature table (13 signatures / 27 bytes + 6 PE bytes),
-the known-good hash tables, version handling, PE parsing, launcher hygiene, and
-PSScriptAnalyzer when installed. If a pristine `IDMan.exe.BAK` exists it also
-runs the real patch-engine selftest.
+It checks syntax, the signature table (13 required signatures / 27 bytes + 6 PE
+bytes, plus the optional 21.9 byte), the known-good hash tables, version
+handling, PE parsing, launcher hygiene, and PSScriptAnalyzer when installed. If
+a pristine `IDMan.exe.BAK` exists it also runs the real patch-engine selftest.
 
 GitHub Actions runs the same suite on Windows PowerShell 5.1 and PowerShell 7.
 See `docs/testing.md` and `docs/release.md`.

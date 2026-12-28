@@ -119,14 +119,23 @@ Write-Host '  Patch table and references' -ForegroundColor White
 $sigAst = Get-Assignment $activator '$script:PatchSignatures'
 . ([scriptblock]::Create($sigAst.Extent.Text))
 
-Test-Case 'patch table has 13 signatures' {
-    Assert-Equal 13 @($script:PatchSignatures).Count
+Test-Case 'patch table has 14 signatures (13 required + 1 optional)' {
+    $all = @($script:PatchSignatures)
+    Assert-Equal 14 $all.Count
+    $optional = @($all | Where-Object { $_.ContainsKey('Optional') -and $_.Optional })
+    Assert-Equal 1 $optional.Count 'optional signatures'
+    Assert-Equal 13 ($all.Count - $optional.Count) 'required signatures'
     $true
 }
-Test-Case 'patch plan totals exactly 33 bytes' {
-    $sigBytes = (@($script:PatchSignatures) | ForEach-Object { $_.Offsets.Count * $_.Count } | Measure-Object -Sum).Sum
-    Assert-Equal 27 $sigBytes 'signature bytes'
-    Assert-Equal 33 (6 + $sigBytes) 'signature + PE bytes'
+Test-Case 'patch plan is 33 required bytes plus 1 optional byte' {
+    $required = @($script:PatchSignatures | Where-Object { -not ($_.ContainsKey('Optional') -and $_.Optional) })
+    $optional = @($script:PatchSignatures | Where-Object { $_.ContainsKey('Optional') -and $_.Optional })
+    $sigBytes = ($required | ForEach-Object { $_.Offsets.Count * $_.Count } | Measure-Object -Sum).Sum
+    Assert-Equal 27 $sigBytes 'required signature bytes'
+    Assert-Equal 33 (6 + $sigBytes) 'required signature + PE bytes'
+    $optBytes = ($optional | ForEach-Object { $_.Offsets.Count * $_.Count } | Measure-Object -Sum).Sum
+    Assert-Equal 1 $optBytes 'optional signature bytes'
+    Assert-Equal 34 (6 + $sigBytes + $optBytes) '6.43.21.9 plan bytes'
     $true
 }
 Test-Case 'every signature is internally consistent' {
@@ -137,13 +146,31 @@ Test-Case 'every signature is internally consistent' {
         Assert-Equal $sig.Offsets.Count $sig.Orig.Count ($sig.Name + ' offsets/orig')
         Assert-Equal $sig.Offsets.Count $sig.New.Count ($sig.Name + ' offsets/new')
         foreach ($o in $sig.Offsets) { Assert-True ($o -ge 0) ($sig.Name + ' negative offset') }
+        if ($sig.ContainsKey('Optional')) {
+            Assert-True ($sig.Optional -is [bool]) ($sig.Name + ' Optional must be a bool')
+        }
+        if ($sig.ContainsKey('PatchedPattern')) {
+            $rawTokens = @($sig.Pattern.Split(' '))
+            $patTokens = @($sig.PatchedPattern.Split(' '))
+            Assert-Equal $rawTokens.Count $patTokens.Count ($sig.Name + ' patched pattern length')
+            for ($j = 0; $j -lt $sig.Offsets.Count; $j++) {
+                $o = [int]$sig.Offsets[$j]
+                Assert-True ($o -lt $rawTokens.Count) ($sig.Name + ' offset out of range')
+                Assert-Equal (('{0:X2}' -f [int]$sig.Orig[$j])) $rawTokens[$o].ToUpperInvariant() ($sig.Name + ' original byte at offset ' + $o)
+                Assert-Equal (('{0:X2}' -f [int]$sig.New[$j])) $patTokens[$o].ToUpperInvariant() ($sig.Name + ' patched byte at offset ' + $o)
+            }
+        }
     }
     $true
 }
 Test-Case 'pattern tokens are hex bytes or wildcards' {
     foreach ($sig in @($script:PatchSignatures)) {
-        foreach ($tok in $sig.Pattern.Split(' ')) {
-            Assert-True (($tok -eq '??') -or ($tok -match '^[0-9A-Fa-f]{2}$')) ($sig.Name + ' bad token ' + $tok)
+        $patterns = @($sig.Pattern)
+        if ($sig.ContainsKey('PatchedPattern')) { $patterns += $sig.PatchedPattern }
+        foreach ($pattern in $patterns) {
+            foreach ($tok in $pattern.Split(' ')) {
+                Assert-True (($tok -eq '??') -or ($tok -match '^[0-9A-Fa-f]{2}$')) ($sig.Name + ' bad token ' + $tok)
+            }
         }
     }
     $true
@@ -181,8 +208,8 @@ $futureAst = Get-Assignment $activator '$script:FarFutureDate'
 . ([scriptblock]::Create($futureAst.Extent.Text))
 
 Test-Case 'known-good table has all verified builds' {
-    Assert-Equal 3 $script:KnownGood.Count
-    Assert-Equal 3 $script:KnownPatched.Count
+    Assert-Equal 4 $script:KnownGood.Count
+    Assert-Equal 4 $script:KnownPatched.Count
     foreach ($key in $script:KnownGood.Keys) {
         Assert-True ($key -match '^[0-9A-F]{64}$') 'pristine hash is not SHA-256 hex'
         $patched = $script:KnownGood[$key].Patched

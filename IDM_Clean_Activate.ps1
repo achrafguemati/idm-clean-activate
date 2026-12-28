@@ -144,6 +144,7 @@ else {
 # "IDM cannot find N file(s) ... Please reinstall IDM" at startup, but they do
 # not affect the licence state. Checked and warned about, never a hard failure.
 $script:IntegrationFiles = @('IDMShellExt64.dll', 'IDMMsgHost.exe', 'Uninstall.exe')
+$script:WindowProbeReady = $false
 
 # The patch engine finds every site by byte signature instead of a fixed file
 # offset. That is what makes it work across 6.43 builds. If a signature is not
@@ -169,6 +170,14 @@ $script:PatchSignatures = @(
     # Two copies of a registration check: `je +0x2A` -> `jmp +0x2A`.
     @{ Name = 'registration check'; Pattern = '84 C0 ?? 2A 80 7C 24 07 00 75 23'; Count = 2; Offsets = @(2); Orig = @(0x74); New = @(0xEB) },
 
+    # 6.43 build 21.9 added a third registration gate in its startup status
+    # check: after the HKLM and HKCU "Serial" queries both fail it falls
+    # through to the registration dialog instead of skipping it. Present only
+    # on builds that carry this new sequence (optional). Redirect the failed
+    # query branch to the FName check like the older paths: `je +0x0C` ->
+    # `jmp +0x0C`.
+    @{ Name = 'registration check 21.9'; Optional = $true; Pattern = '89 7D DC 8D 4D DC 51 8D 95 98 01 00 00 52 6A 00 6A 00 A1 ?? ?? ?? ?? 50 8B 0D ?? ?? ?? ?? 51 FF 15 ?? ?? ?? ?? 85 C0 74 0C 8B CB E8 ?? ?? ?? ?? E9 ?? ?? ?? ?? 89 7D DC 8D 55 DC 52 8D 85 3C 02 00 00 50 6A 00 6A 00 8B 0D ?? ?? ?? ?? 51 8B 55 BC 52 FF 15 ?? ?? ?? ?? 85 C0 74 30'; PatchedPattern = '89 7D DC 8D 4D DC 51 8D 95 98 01 00 00 52 6A 00 6A 00 A1 ?? ?? ?? ?? 50 8B 0D ?? ?? ?? ?? 51 FF 15 ?? ?? ?? ?? 85 C0 EB 0C 8B CB E8 ?? ?? ?? ?? E9 ?? ?? ?? ?? 89 7D DC 8D 55 DC 52 8D 85 3C 02 00 00 50 6A 00 6A 00 8B 0D ?? ?? ?? ?? 51 8B 55 BC 52 FF 15 ?? ?? ?? ?? 85 C0 74 30'; Count = 1; Offsets = @(39); Orig = @(0x74); New = @(0xEB) },
+
     # Trial-expired branch: `jnz rel32` -> `nop / jmp rel32` (always taken).
     # The trailing `lea ecx,[ebp-disp32]` displacement differs between builds
     # (C4 FE 01 00 on build 20, 24 FF 01 00 on build 21), so it is wildcarded.
@@ -191,7 +200,7 @@ $script:PatchSignatures = @(
 # current builds + every signature byte. Extra certificate bytes are added
 # dynamically if a future build has them non-zero.
 $script:BaseSiteCount = 2 + 4 +
-    (($script:PatchSignatures | ForEach-Object { $_.Offsets.Count * $_.Count } | Measure-Object -Sum).Sum)
+    (($script:PatchSignatures | Where-Object { -not ($_.ContainsKey('Optional') -and $_.Optional) } | ForEach-Object { $_.Offsets.Count * $_.Count } | Measure-Object -Sum).Sum)
 
 # IDM has no documented switch to turn its update check off, and blocking the
 # update server also breaks Help > Check for updates. Measured on 6.43 build 20:
@@ -215,11 +224,16 @@ $script:KnownGood = @{
         Label   = '6.43.21.8'
         Patched = '07F3406A5A6A72F33D27E74E7D7F9C3A06E802DC80C6E3183BAB52CA871C87BC'
     }
+    '72611820AB223561F9341B3E5F281B8F8B1E0491DCBDDEEB8F640C8B4C743EB9' = [pscustomobject]@{
+        Label   = '6.43.21.9'
+        Patched = '611DF3AD7381029C6EC164335BFF2DF732D545F42687AD0BE0B08B602B9B26DB'
+    }
 }
 $script:KnownPatched = @{
     '7E5B7D79E2BF3B7983C2AB08644CE9B08F483183258F2557E06D14A797AD07CF' = '6.43.19.2'
     'A7F659D387BD7565FD973A94BDBFCDA0474B68632B1804DB5E6365BEE60B62DB' = '6.43.20.2'
     '07F3406A5A6A72F33D27E74E7D7F9C3A06E802DC80C6E3183BAB52CA871C87BC' = '6.43.21.8'
+    '611DF3AD7381029C6EC164335BFF2DF732D545F42687AD0BE0B08B602B9B26DB' = '6.43.21.9'
 }
 
 # Pinned fallback installers, tried in order. The first entry is Tonec's
@@ -552,6 +566,10 @@ function Get-PatchPlan {
         $hits = @(Find-PatternOffsets $text $sig.Pattern)
         if ($hits.Count -eq 0 -and $sig.ContainsKey('PatchedPattern') -and $sig.PatchedPattern) {
             $hits = @(Find-PatternOffsets $text $sig.PatchedPattern)
+        }
+        # An optional signature only applies to builds that actually carry it.
+        if ($hits.Count -eq 0 -and $sig.ContainsKey('Optional') -and $sig.Optional) {
+            continue
         }
         if ($hits.Count -ne $sig.Count) {
             [void]$missing.Add(('{0} (found {1}, expected {2})' -f $sig.Name, $hits.Count, $sig.Count))
@@ -1181,6 +1199,100 @@ function Invoke-DownloadVerified {
         }
     }
     throw ('Could not download a verified installer: ' + $lastError)
+}
+
+# Top-level visible windows are the honest way to tell IDM's normal main
+# window apart from the "Internet Download Manager Registration" dialog:
+# both are #32770 dialogs, and Process.MainWindowHandle can be either one.
+function Initialize-WindowProbe {
+    if ($script:WindowProbeReady) { return }
+    if (-not ('IdmCleanActivate.WindowProbe' -as [type])) {
+        Add-Type -TypeDefinition @'
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+using System.Text;
+namespace IdmCleanActivate {
+    public static class WindowProbe {
+        private delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
+        [DllImport("user32.dll")] private static extern bool EnumWindows(EnumWindowsProc cb, IntPtr lParam);
+        [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint pid);
+        [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr hWnd);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetWindowText(IntPtr hWnd, StringBuilder sb, int max);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetClassName(IntPtr hWnd, StringBuilder sb, int max);
+        [DllImport("user32.dll")] private static extern bool EnumChildWindows(IntPtr parent, EnumWindowsProc cb, IntPtr lParam);
+        [DllImport("user32.dll")] private static extern bool PostMessage(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
+        public static string[] GetWindows(uint processId) {
+            var result = new List<string>();
+            EnumWindows(delegate(IntPtr hWnd, IntPtr lParam) {
+                uint pid;
+                GetWindowThreadProcessId(hWnd, out pid);
+                if (pid != processId || !IsWindowVisible(hWnd)) return true;
+                var title = new StringBuilder(512);
+                GetWindowText(hWnd, title, title.Capacity);
+                var cls = new StringBuilder(256);
+                GetClassName(hWnd, cls, cls.Capacity);
+                result.Add(cls.ToString() + "|" + title.ToString());
+                return true;
+            }, IntPtr.Zero);
+            return result.ToArray();
+        }
+        // Build 21.9 shows a message box titled with IDM's own typo,
+        // "Intenet Download Manager", when its registry values changed since
+        // the last run. The activator rewrites those values, so the live
+        // check triggers this notice on purpose. It is informational: IDM
+        // repairs the values and opens its main window once OK is clicked.
+        // Dismiss it only when the text is that registry-damage notice.
+        public static bool DismissRegistryDamageDialog(uint processId) {
+            bool dismissed = false;
+            EnumWindows(delegate(IntPtr hWnd, IntPtr lParam) {
+                uint pid;
+                GetWindowThreadProcessId(hWnd, out pid);
+                if (pid != processId || !IsWindowVisible(hWnd)) return true;
+                var cls = new StringBuilder(128);
+                GetClassName(hWnd, cls, cls.Capacity);
+                if (cls.ToString() != "#32770") return true;
+                var title = new StringBuilder(512);
+                GetWindowText(hWnd, title, title.Capacity);
+                if (title.ToString().IndexOf("Intenet Download Manager", StringComparison.Ordinal) < 0) return true;
+                bool damageNotice = false;
+                IntPtr okButton = IntPtr.Zero;
+                EnumChildWindows(hWnd, delegate(IntPtr child, IntPtr lParam2) {
+                    var childCls = new StringBuilder(128);
+                    GetClassName(child, childCls, childCls.Capacity);
+                    var childText = new StringBuilder(2048);
+                    GetWindowText(child, childText, childText.Capacity);
+                    string c = childCls.ToString();
+                    string t = childText.ToString();
+                    if (c == "Static" && t.IndexOf("registry keys had been damaged", StringComparison.Ordinal) >= 0) damageNotice = true;
+                    if (c == "Button" && t == "OK") okButton = child;
+                    return true;
+                }, IntPtr.Zero);
+                if (damageNotice && okButton != IntPtr.Zero) {
+                    PostMessage(okButton, 0x00F5, IntPtr.Zero, IntPtr.Zero); // BM_CLICK
+                    dismissed = true;
+                }
+                return true;
+            }, IntPtr.Zero);
+            return dismissed;
+        }
+    }
+}
+'@ -ErrorAction Stop
+    }
+    $script:WindowProbeReady = $true
+}
+
+function Get-ProcessWindows {
+    param([int]$ProcessId)
+    if (-not $script:WindowProbeReady) { Initialize-WindowProbe }
+    return @([IdmCleanActivate.WindowProbe]::GetWindows([uint32]$ProcessId))
+}
+
+function Close-IdmDamageDialog {
+    param([int]$ProcessId)
+    if (-not $script:WindowProbeReady) { Initialize-WindowProbe }
+    return [bool][IdmCleanActivate.WindowProbe]::DismissRegistryDamageDialog([uint32]$ProcessId)
 }
 
 function Stop-Idm {
@@ -2283,30 +2395,75 @@ switch ($Mode) {
         try { $idmProc = Start-Process -FilePath $script:IDMExe -PassThru -ErrorAction Stop }
         catch { Say '        (could not launch IDM for the live check)' 'Yellow' }
 
+        # Watch for up to 30 seconds, not just until the first window appears:
+        # a slow first start can delay the window, and build 21.9 can open its
+        # Registration dialog several seconds after the main window.
+        # Process.MainWindowHandle alone treats that dialog as a successful
+        # start. Only a normal IDM window counts, any visible "Registration"
+        # window fails the live check, and observation continues for 12
+        # seconds after the main window appears to catch a late dialog.
+        #
+        # Because step 5 just rewrote IDM's registry licence values, IDM's
+        # first launch may show its informational "registry keys had been
+        # damaged" notice (titled with IDM's own typo, "Intenet Download
+        # Manager") before opening the main window. Dismiss that notice so it
+        # cannot look like a silent start failure; it is not the Registration
+        # dialog.
         $started = $false
+        $registrationSeen = $false
+        $registrationTitle = ''
+        $mainFirstTick = -1
+        $damageNoticeDismissals = 0
         if ($idmProc) {
-            for ($i = 0; $i -lt 40; $i++) {
+            for ($i = 0; $i -lt 60; $i++) {
                 Start-Sleep -Milliseconds 500
-                $idmProc.Refresh()
+                try { $idmProc.Refresh() } catch { }
                 if ($idmProc.HasExited) { break }
-                if ($idmProc.MainWindowHandle -ne 0) { $started = $true; break }
+                foreach ($w in @(Get-ProcessWindows -ProcessId $idmProc.Id)) {
+                    $text = [string]$w
+                    $bar = $text.IndexOf('|')
+                    $wTitle = if ($bar -ge 0) { $text.Substring($bar + 1) } else { $text }
+                    if (-not $wTitle) { continue }
+                    if ($wTitle -match 'Intenet Download Manager') {
+                        if (Close-IdmDamageDialog -ProcessId $idmProc.Id) {
+                            if ($damageNoticeDismissals -eq 0) {
+                                Say '        (dismissed IDM registry-repair notice)' 'DarkGray'
+                            }
+                            $damageNoticeDismissals++
+                        }
+                        continue
+                    }
+                    if ($wTitle -match 'Registration') {
+                        $registrationSeen = $true
+                        if (-not $registrationTitle) { $registrationTitle = $wTitle }
+                    }
+                    elseif ($wTitle -match 'Internet Download Manager') {
+                        if (-not $started) { $started = $true; $mainFirstTick = $i }
+                    }
+                }
+                if ($registrationSeen) { break }
+                if ($started -and (($i - $mainFirstTick) -ge 23)) { break }
             }
-            if (-not $started -and -not $idmProc.HasExited) { $started = $true }
         }
-        $startedDetail = if ($started) { 'running' } else { 'exited immediately' }
+        $exitedEarly = $false
+        if ($idmProc) { try { $exitedEarly = [bool]$idmProc.HasExited } catch { } }
+        $startedDetail = if ($started) { 'running' } elseif ($exitedEarly) { 'exited immediately' } else { 'main window not found' }
         [void]$checks.Add(@{ Name = 'IDM starts without complaining'; Ok = $started; Detail = $startedDetail })
+        [void]$checks.Add(@{ Name = 'no registration dialog at startup'; Ok = (-not $registrationSeen); Detail = $(if ($registrationSeen) { 'dialog shown: ' + $registrationTitle } else { 'none observed' }) })
 
         # IDM persists "idmvers" on a clean shutdown. Poll while it runs so a
         # slow first start or a modal dialog cannot turn a good patch into a
         # false failure.
         $licenceVer = $null
-        if ($started) {
+        $stillRunning = $false
+        if ($idmProc) { try { $stillRunning = -not $idmProc.HasExited } catch { } }
+        if ($stillRunning) {
             try { [void]$idmProc.CloseMainWindow() } catch { }
             for ($i = 0; $i -lt 40; $i++) {
                 Start-Sleep -Milliseconds 500
                 $licenceVer = Get-RegValue $script:HkcuIdm 'idmvers'
                 if ($licenceVer) { break }
-                $idmProc.Refresh()
+                try { $idmProc.Refresh() } catch { }
                 if ($idmProc.HasExited) { break }
             }
         }
@@ -2325,12 +2482,20 @@ switch ($Mode) {
         # If the live licence check failed, do not leave a broken binary
         # behind. Prefer the last build that actually worked on this PC;
         # otherwise restore the pristine backup for this exact build.
-        if (-not $isFull) {
+        if ((-not $started) -or (-not $isFull) -or $registrationSeen) {
             $restoredLastGood = $false
             if (-not $Force) {
                 $lastGood = Get-LastGoodState
-                if ($lastGood -and ([string]$lastGood.Version -ne $ver)) {
-                    Say ('        build ' + (Format-Version $ver) + ' failed the live licence check; restoring last working build ' + (Format-Version ([string]$lastGood.Version)) + ' saved on this PC ...') 'Yellow'
+                $lastGoodUsable = $false
+                if ($lastGood) {
+                    $sameAsFailed = ([string]$lastGood.Sha256 -eq $diskHash)
+                    $knownGoodHash = $script:KnownPatched.ContainsKey(([string]$lastGood.Sha256).ToUpperInvariant())
+                    if (-not $sameAsFailed -and (([string]$lastGood.Version -ne $ver) -or $knownGoodHash)) {
+                        $lastGoodUsable = $true
+                    }
+                }
+                if ($lastGoodUsable) {
+                    Say ('        build ' + (Format-Version $ver) + ' failed the live check; restoring last working build ' + (Format-Version ([string]$lastGood.Version)) + ' saved on this PC ...') 'Yellow'
                     try {
                         $restoredVer = Restore-LastGoodIdm
                         if ($restoredVer) {
@@ -2348,7 +2513,7 @@ switch ($Mode) {
                 if (-not $restorePath) { $restorePath = $script:IDMBak }
                 if ($restorePath -and (Test-Path -LiteralPath $restorePath) -and
                     ((Get-IdmVersion $restorePath) -eq $ver) -and (Test-PristineBackup $restorePath)) {
-                    Say '        restoring the pristine backup because the licence check failed ...' 'Yellow'
+                    Say '        restoring the pristine backup because the live check failed ...' 'Yellow'
                     Stop-Idm
                     try { Restore-BinaryFromBackup $restorePath } catch { }
                     Say '        restored; no changes were kept.' 'Yellow'
